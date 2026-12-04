@@ -236,6 +236,9 @@ def patch_asar_in_place(asar_path: Path, res_dir: Path) -> dict[str, Any]:
     loading_src = read_utf8_entry("dist/loadingOverlay.js")
     if loading_src is not None:
         loading_new = apply_exact_replace(loading_src, ">Loading Antigravity<", ">正在加载 Antigravity<")
+        loading_new = apply_exact_replace(loading_new, "minimize: 'Minimize'", "minimize: '最小化'")
+        loading_new = apply_exact_replace(loading_new, "maximize: 'Maximize'", "maximize: '最大化'")
+        loading_new = apply_exact_replace(loading_new, "close: 'Close'", "close: '关闭'")
         if loading_new != loading_src:
             replacements["dist/loadingOverlay.js"] = loading_new.encode("utf-8")
             injected_targets.append("dist/loadingOverlay.js")
@@ -463,7 +466,7 @@ def install_antigravity(
     else:
         log("提示：应用已含补丁标记但未发现备份目录，将在当前归档上执行幂等热更新。")
 
-    log("正在就地差量修补 app.asar（注入主界面 5543 词条、斜杠命令引擎、菜单及蜂群边车）...")
+    log("正在就地差量修补 app.asar（注入主界面全量词典、斜杠命令引擎、菜单与托盘及蜂群边车）...")
     patch_info = patch_asar_in_place(asar_path, res_dir)
     log(f"ASAR 修补完成：{', '.join(patch_info['injected'])}")
 
@@ -475,7 +478,7 @@ def install_antigravity(
 
     state_data = {
         "tool": "claude-ag-zh",
-        "version": "0.5.0",
+        "version": "0.6.0",
         "app_short_version": cur_ver["short"],
         "app_build_version": cur_ver["build"],
         "header_sha256": patch_info["header_sha256"],

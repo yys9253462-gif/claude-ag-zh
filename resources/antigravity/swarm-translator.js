@@ -1,6 +1,6 @@
 // Antigravity Chinese Localization Engine - Swarm Board
 (() => {
-  const SWARM_ZH_VERSION = 100;
+  const SWARM_ZH_VERSION = 110;
   if (window.__antigravitySwarmZhVersion === SWARM_ZH_VERSION && window.__antigravitySwarmZhObserver) {
     return;
   }
@@ -47,6 +47,8 @@
     "The narrator's view.json is over 64 KB, so it isn't shown.": '叙事者的 view.json 超过 64 KB，已跳过显示。',
     "The narrator's view.json isn't valid JSON yet.": '叙事者的 view.json 暂非有效 JSON。',
     "The narrator hasn't published an overview yet.": '叙事者尚未发布概览。',
+    'The narrator (': '叙事者（',
+    ') was stopped. Ask the coordinator to add a new one (': '）已停止，请让协调者新增一位叙事者（',
     'updating': '更新中',
     'watching': '监听中',
     'stopped': '已停止',
@@ -61,6 +63,7 @@
     'view.html is over 64 KB': 'view.html 超过 64 KB',
     'no view.html yet': '尚无 view.html',
     'loading the narrator view': '正在加载叙事者视图',
+    'Give feedback on this item': '对此项提供反馈',
 
     // 概览/成员/蜂巢卡片通用 UI（来自 hive.js COPY_UI 与各卡片）
     'The team': '团队成员',
@@ -72,6 +75,15 @@
     'Done': '已完成',
     'Goal': '目标',
     'Threads': '工作线程',
+    'thread': '个线程',
+    'threads': '个线程',
+    'tasks done': '项任务已完成',
+    'Remote': '远程',
+    'done': '已完成',
+    'queued': '排队中',
+    'running': '进行中',
+    'blocked': '已阻塞',
+    'archived': '已归档',
     'Now': '当前',
     'Progress': '进度',
     'Compare with now': '与当前对比',
@@ -200,6 +212,9 @@
     'Replay speed': '回放倍速',
     'Export graph replay as an animated GIF': '将关系图回放导出为 GIF 动图',
     'Export GIF': '导出 GIF',
+    'Exporting…': '正在导出…',
+    'Exporting...': '正在导出…',
+    'Nothing to export yet.': '暂无可导出的内容。',
     '@mention, width = count': '@提及（线宽表示次数）',
     'via @all': '通过 @all 广播',
     'posted with no mention': '未提及他人的公告',
@@ -240,10 +255,33 @@
     'Click a link in the view to open it.': '请直接点击视图中的链接打开。',
   }));
 
-  // 动态模板正则（按高频顺序匹配）
+  function formatSwarmDuration(raw) {
+    const s = (raw || '').trim();
+    let m;
+    if ((m = s.match(/^(\d+)h\s+(\d+)m$/i))) return `${m[1]} 小时 ${m[2]} 分`;
+    if ((m = s.match(/^(\d+)m\s+(\d+)s$/i))) return `${m[1]} 分 ${m[2]} 秒`;
+    if ((m = s.match(/^(\d+)d$/i))) return `${m[1]} 天`;
+    if ((m = s.match(/^(\d+)h$/i))) return `${m[1]} 小时`;
+    if ((m = s.match(/^(\d+)m$/i))) return `${m[1]} 分钟`;
+    if ((m = s.match(/^(\d+)s$/i))) return `${m[1]} 秒`;
+    return s;
+  }
+
+  function translateNarratorFailReason(raw) {
+    const r = (raw || '').trim();
+    if (r === 'it navigated away') return '页面发生了跳转';
+    let m;
+    if ((m = r.match(/^no READY within (\d+)s$/i))) return `${m[1]} 秒内未收到就绪信号`;
+    if ((m = r.match(/^no RENDERED within (\d+)s$/i))) return `${m[1]} 秒内未完成渲染`;
+    return r;
+  }
+
+  // 动态模板正则（高优先级具体规则排在兜底规则之前，消除半英半中）
   const PATTERNS = [
     { re: /^(\d+)\s+of\s+(\d+)\s+tasks?\s+done$/i, rep: '已完成 $1 / $2 项任务' },
     { re: /^(\d+)\s+of\s+(\d+)\s+done$/i, rep: '已完成 $1 / $2' },
+    { re: /^(\d+)\s+of\s+(\d+)$/i, rep: '$1 / $2' },
+    { re: /^(\d+\/\d+)\s+done$/i, rep: '已完成 $1' },
     { re: /^Waiting on @(.+)$/, rep: '等待 @$1' },
     { re: /^Waiting on (\d+)$/, rep: '等待 $1 位成员' },
     { re: /^Working for @(.+)$/, rep: '正在为 @$1 工作' },
@@ -268,6 +306,23 @@
     { re: /^@(\S+)\s+hit an error$/, rep: '@$1 遇到错误' },
     { re: /^(\S+):\s*last step failed\s*\(quota\)$/, rep: '$1：上一步执行失败（配额不足）' },
     { re: /^(\S+):\s*last step failed\s*\(error\)$/, rep: '$1：上一步执行失败（出错）' },
+    // 成员卡住告警（按带时分 / 带分秒 / 带秒 / 无时长拆分）
+    { re: /^(\S+):\s*no progress, and not waiting on the board\s+for\s+(\d+)h\s+(\d+)m$/, rep: '$1：暂无进展，且未在公告板等待（已持续 $2 小时 $3 分）' },
+    { re: /^(\S+):\s*no progress, and not waiting on the board\s+for\s+(\d+)m\s+(\d+)s$/, rep: '$1：暂无进展，且未在公告板等待（已持续 $2 分 $3 秒）' },
+    { re: /^(\S+):\s*no progress, and not waiting on the board\s+for\s+(\d+)s$/, rep: '$1：暂无进展，且未在公告板等待（已持续 $2 秒）' },
+    { re: /^(\S+):\s*no progress, and not waiting on the board$/, rep: '$1：暂无进展，且未在公告板等待' },
+    // 关系图边与蜂巢单元格 SVG <title>
+    { re: /^(.+?)\s*→\s*(.+?):\s*(\d+)\s+direct,\s*(\d+)\s+via @all$/, rep: '$1 → $2：$3 次直接提及，$4 次通过 @all 广播' },
+    { re: /^(.+?)\s*→\s*(.+?):\s*(\d+)\s+direct$/, rep: '$1 → $2：$3 次直接提及' },
+    { re: /^(\S+)\s+\(not on the roster\)$/, rep: '$1（不在名册中）' },
+    { re: /^(.+?)\s*·\s*(\d+\/\d+)\s+done(\s*·\s*.+)?$/, rep: '$1 · 已完成 $2$3' },
+    { re: /^(.+?)\s*·\s*no tasks(\s*·\s*.+)?$/, rep: '$1 · 暂无任务$2' },
+    // 频道创建者、GIF 预览与共享看板
+    { re: /^created by (.+)$/, rep: '由 $1 创建' },
+    { re: /^(.+) graph replay$/, rep: '$1 关系图回放' },
+    { re: /^Shared (.+?) board(.*)$/, rep: '共享 $1 公告板$2' },
+    { re: /^Error:\s*(.+)$/, rep: '错误：$1' },
+    { re: /^·\s*([\d.]+\s*(?:B|KB|MB))\s*·\s*(\d+)\s+lines?$/, rep: '· $1 · $2 行' },
     { re: /^last seen (\d+)m ago$/i, rep: '$1 分钟前活跃' },
     { re: /^last seen (\d+)h ago$/i, rep: '$1 小时前活跃' },
     { re: /^last seen (\d+)d ago$/i, rep: '$1 天前活跃' },
@@ -292,8 +347,17 @@
     { re: /^Runs on (.+)$/, rep: '运行于 $1' },
     { re: /^(.+) runs on (.+); open it there\.$/, rep: '$1 运行于 $2；请在对应机器上打开。' },
     { re: /^Opening (.+)'s conversation needs the app\.$/, rep: '需要在桌面应用中打开 $1 的对话。' },
+    // 跨度时长（复合格式置于兜底 ^over (.+)$ 之前）
+    { re: /^over (\d+)h\s+(\d+)m$/i, rep: '跨度 $1 小时 $2 分' },
+    { re: /^over (\d+)m\s+(\d+)s$/i, rep: '跨度 $1 分 $2 秒' },
+    { re: /^over (\d+)s$/i, rep: '跨度 $1 秒' },
     { re: /^over (.+)$/, rep: '跨度 $1' },
+    // 回放进度条（带时间戳与偏移时长置于 ^of (\d+)$ 之前）
+    { re: /^of\s+(\d+)\s*·\s*#(\d+)\s+at\s+(.+?)\s+\(\+(.+?)\)$/, fn: (_, total, seq, atTime, delta) => `/ 共 ${total} 条 · #${seq} 于 ${atTime}（+${formatSwarmDuration(delta)}）` },
     { re: /^of (\d+)$/, rep: '/ 共 $1 条' },
+    // 已读与更新时间（复合格式 Xm YYs / Xh YYm 置于通用兜底之前）
+    { re: /^read #(\d+)\s*·\s*updated (\d+)h\s+(\d+)m ago$/i, rep: '已读至 #$1 · $2 小时 $3 分前更新' },
+    { re: /^read #(\d+)\s*·\s*updated (\d+)m\s+(\d+)s ago$/i, rep: '已读至 #$1 · $2 分 $3 秒前更新' },
     { re: /^read #(\d+)\s*·\s*updated (\d+)s ago$/i, rep: '已读至 #$1 · $2 秒前更新' },
     { re: /^read #(\d+)\s*·\s*updated (\d+)m ago$/i, rep: '已读至 #$1 · $2 分钟前更新' },
     { re: /^read #(\d+)\s*·\s*updated (\d+)h ago$/i, rep: '已读至 #$1 · $2 小时前更新' },
@@ -315,12 +379,21 @@
     { re: /^(.+?)\s*·\s*reconnecting$/, rep: '$1 · 重连中' },
     { re: /^(.+?)\s*·\s*connecting$/, rep: '$1 · 连接中' },
     { re: /^(.+?)\s*·\s*unavailable$/, rep: '$1 · 不可用' },
-    { re: /^Last change:\s*“(.+)”$/, rep: '上次调整：“$1”' },
+    { re: /^Last change:\s*["“](.+)["”]$/, rep: '上次调整：“$1”' },
+    // 叙事者状态回退原因（具体状态排在通用兜底规则之前，消除半英半中）
+    { re: /^overview · from the narrator's notes · no view\.html yet$/, rep: '概览 · 来自叙事者记录 · 尚无 view.html' },
+    { re: /^overview · from the narrator's notes · view\.html is over 64 KB$/, rep: '概览 · 来自叙事者记录 · view.html 超过 64 KB' },
+    { re: /^overview · from the narrator's notes · loading the narrator view$/, rep: '概览 · 来自叙事者记录 · 正在加载叙事者视图' },
+    { re: /^overview · from the narrator's notes · the narrator's view failed \((.+)\)$/, fn: (_, reason) => `概览 · 来自叙事者记录 · 叙事者视图加载失败（${translateNarratorFailReason(reason)}）` },
+    { re: /^the narrator's view failed \((.+)\)$/, fn: (_, reason) => `叙事者视图加载失败（${translateNarratorFailReason(reason)}）` },
     { re: /^overview · from the narrator's notes · (.+)$/, rep: '概览 · 来自叙事者记录 · $1' },
     { re: /^Showing the last good view\.json; the current file is over 64 KB\.$/, rep: '正在显示上一份有效的 view.json；当前文件超过 64 KB。' },
     { re: /^Showing the last good view\.json; the current file is not valid JSON\.$/, rep: '正在显示上一份有效的 view.json；当前文件不是有效 JSON。' },
-    { re: /^Copied “(.+)”\. Paste it to the coordinator and say what you want changed\.$/, rep: '已复制“$1”。请粘贴给协调者并说明要调整的内容。' },
-    { re: /^Tell the coordinator: “(.+)”$/, rep: '请告诉协调者：“$1”' },
+    // 本地与远程协调者反馈复制提示（兼容弯引号与 norm 后的直引号）
+    { re: /^Copied ["“](.+)["”]\. Paste it to the coordinator on (.+)\.$/, rep: '已复制“$1”。请粘贴给位于 $2 的协调者。' },
+    { re: /^Tell it ["“](.+)["”] to the coordinator on (.+)\.$/, rep: '请将“$1”告知位于 $2 的协调者。' },
+    { re: /^Copied ["“](.+)["”]\. Paste it to the coordinator and say what you want changed\.$/, rep: '已复制“$1”。请粘贴给协调者并说明要调整的内容。' },
+    { re: /^Tell the coordinator: ["“](.+)["”]$/, rep: '请告诉协调者：“$1”' },
   ];
 
   // 仅在成员实时活动行内生效的工具前缀规则（绝不污染公告正文）
@@ -332,10 +405,11 @@
     { re: /^swarm (\w+)(?:\s+(.*))?$/, rep: '蜂群操作 $1 $2' },
   ];
 
-  // 严格物理隔离：绝不翻译公告正文、原始 JSON、代码、成员代号、模型名、目标自定义内容与沙盒页面
+  // 严格物理隔离：绝不翻译公告正文、原始 JSON、代码、文件路径、成员代号、自定义阶段/任务内容与沙盒页面
   const SKIP_TEXT_SELECTOR = [
-    '#raw', '.raw', '.msg-body', 'pre', 'code', 'script', 'style', 'input', 'textarea',
-    '.o2-mauth', '.chip-name', '.o2-wchip', '.hv-nm', '.o2-sttxt', '.o2-mrole',
+    '#raw', '.raw', '.raw-meta .path', '.msg-body', 'pre', 'code', 'script', 'style', 'input', 'textarea',
+    '.o2-mauth', '.chip-name', '.o2-wchip', '.hv-nm', '.o2-sttxt', '.o2-mrole', '.o2-who', '.ov-who',
+    '.o2-m:not(.all) span', '.o2-runph', '.o2-cb b', '.o2-cb p',
     '.o2-goal b', '.o2-goal p', '.o2-runt', '.o2-runsum', '.o2-runnote:not(.o2-live)',
     '.o2-donem b', '.o2-donem span', '.o2-tht b', '.o2-thg', '.o2-rcap', '.o2-tvcap',
     '.o2-askb b', '.o2-askl', '.o2-mnow:not(.o2-mact)', '.hv-rl', '.hv-cht b', '.hv-cht span',
@@ -369,7 +443,7 @@
     for (let i = 0; i < PATTERNS.length; i++) {
       const p = PATTERNS[i];
       if (p.re.test(n)) {
-        return n.replace(p.re, p.rep);
+        return typeof p.fn === 'function' ? n.replace(p.re, p.fn) : n.replace(p.re, p.rep);
       }
     }
     return null;
@@ -387,6 +461,12 @@
       if (t) {
         changed = true;
         return t;
+      }
+      // 关系图节点多行 tooltip 中的宿主机行（限定在多行提示内生效，避免误伤正文）
+      const onHostMatch = line.trim().match(/^on (.+)$/);
+      if (onHostMatch) {
+        changed = true;
+        return `运行于 ${onHostMatch[1]}`;
       }
       const replaced = line
         .replace('Hidden from the board; click to show', '已从公告板隐藏，点击重新显示')
@@ -409,14 +489,25 @@
     if (el.id === 'swarm-title') {
       return (node.nodeValue || '').trim() !== 'Untitled swarm';
     }
+    // 保护 .o2-thn 的直接文本节点（自由进度正文），仅放行内部 <span>（如 Now）
+    if (el.classList?.contains('o2-thn')) return true;
     // 允许任务行内的 "Waiting on @xxx" 状态徽章翻译
     if (el.classList?.contains('o2-tw')) return false;
     if (typeof el.closest === 'function') {
       // 跳过任务标题本体（保留其内部 .o2-tw）
       if (el.closest('.o2-tt') && !el.closest('.o2-tw')) return true;
       if (el.closest(SKIP_TEXT_SELECTOR)) return true;
-      // SVG 内仅允许蜂巢节点标签与提示翻译，跳过图标路径
-      if (el.closest('svg') && !el.closest('.hv-svg text, .hv-svg title, #graph title')) return true;
+      // SVG 内仅放行 Coordinator 中心节点标题、计数文本 .hv-n 与提示 <title>，保护非中心线程自定义名 .hv-t
+      if (el.closest('svg')) {
+        if (el.closest('.hv-svg title, #graph title')) return false;
+        if (el.closest('.hv-svg text')) {
+          if (el.classList?.contains('hv-t')) {
+            return (node.nodeValue || '').trim() !== 'Coordinator';
+          }
+          return false;
+        }
+        return true;
+      }
     }
     return false;
   }

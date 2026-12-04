@@ -499,6 +499,9 @@ function Invoke-AntigravityInstall {
         Update-TextExact -FilePath $trayPath -Target "'Show Antigravity'" -Replacement "'显示 Antigravity'"
         Update-TextExact -FilePath $trayPath -Target "'Quit'" -Replacement "'退出'"
         Update-TextExact -FilePath $loadingPath -Target ">Loading Antigravity<" -Replacement ">正在加载 Antigravity<"
+        Update-TextExact -FilePath $loadingPath -Target "minimize: 'Minimize'" -Replacement "minimize: '最小化'"
+        Update-TextExact -FilePath $loadingPath -Target "maximize: 'Maximize'" -Replacement "maximize: '最大化'"
+        Update-TextExact -FilePath $loadingPath -Target "close: 'Close'" -Replacement "close: '关闭'"
 
         if (Test-Path -LiteralPath $AsarPath) {
             Write-Host "[执行] 正在禁用官方 app.asar，以强制读取汉化目录..."

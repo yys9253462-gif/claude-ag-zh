@@ -67,7 +67,7 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
       "menu.js": "const { Menu } = require('electron');\n",
       "redirects.js": "exports.pluginResponse = function(res) { return res; };\n",
       "tray.js": "const items = [{ label: 'Show Antigravity' }, { label: 'Quit' }];\n",
-      "loadingOverlay.js": "const html = '<div>Loading Antigravity</div>';\n",
+      "loadingOverlay.js": "const LABELS = { minimize: 'Minimize', maximize: 'Maximize', close: 'Close' };\nconst html = '<div>Loading Antigravity</div>';\n",
     });
     const asarPath = join(resDir, "app.asar");
     await writeFile(asarPath, originalAsar);
@@ -98,6 +98,9 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
     assert.match(tray, /显示 Antigravity/);
     assert.match(tray, /退出/);
     assert.match(loading, />正在加载 Antigravity</);
+    assert.match(loading, /minimize: '最小化'/);
+    assert.match(loading, /maximize: '最大化'/);
+    assert.match(loading, /close: '关闭'/);
 
     // 2. 重复安装（热更新词典，不重复叠加两份）
     const reinstallRes = spawnSync("powershell.exe", [
@@ -878,4 +881,435 @@ test("Antigravity 斜杠命令全面汉化：词典命中、命令名护栏、�
   env.dispatchPointerEnter(mentionPortal);
   assert.equal(portalCmdLabel.textContent, "compact", "浮层斜杠菜单命令名必须保持原样");
   assert.equal(portalCmdDesc.textContent, "立即压缩当前对话（总结历史记录以释放上下文窗口）。", "浮层斜杠菜单描述应由 scanFloatingPortals 实时翻译");
+});
+
+test("Antigravity v2.38.0 主界面、云端运行环境凭据、动态挂载输入框与复合删除弹窗全面回归", async () => {
+  const domCode = await read("resources/antigravity/dom-translator.js");
+  const env = createDomTranslatorSandbox();
+  const { rootBody, makeEl, makeText } = env;
+
+  // 1. 老大截图「运行环境 / 网络密钥 / 环境变量」全部静态与动态文案
+  const screenshotTexts = [
+    ["Configure global network secrets and environment variables for your cloud environments.", "为您的云端环境配置全局网络密钥和环境变量。"],
+    ["Configure global network secrets and environment variables for your remote environments.", "为您的远程环境配置全局网络密钥和环境变量。"],
+    ["Network secrets", "网络密钥"],
+    ["+ Add secret", "+ 添加密钥"],
+    ["Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.", "绝不会暴露在您的运行环境内部，仅在向允许的主机发起请求时由代理自动注入。"],
+    ["No global network secrets saved yet.", "暂未保存任何全局网络密钥。"],
+    ["+ Add variable", "+ 添加变量"],
+    ["Available directly inside your environment. Code running in the environment can read these values.", "可在您的运行环境内部直接访问，环境中运行的代码可以读取这些值。"],
+    ["No global environment variables saved yet.", "暂未保存任何全局环境变量。"],
+    ["Add Network Secret", "添加网络密钥"],
+    ["Add Environment Variable", "添加环境变量"],
+    ["Allowed hosts", "允许的主机"],
+    ["Placeholder env var", "占位环境变量"],
+    ["No settings match “proxy”", "没有与“proxy”匹配的设置项"],
+    ["Replace secret: OPENAI_KEY", "替换密钥：OPENAI_KEY"],
+    ["Replace environment variable: APP_ENV", "替换环境变量：APP_ENV"],
+    ["The cloud workspace is not running", "云端工作区当前未运行"],
+    ["Controls permissions for cloud conversations.", "控制云端对话的权限策略。"],
+    ["Connecting to tokyo…", "正在连接到 tokyo…"],
+    // /feedback 与 5 条尾句号斜杠命令精确补齐（无残留英文句点）
+    ["Send feedback or report a problem.", "发送反馈或报告问题。"],
+    ["Run until the specified goal is completely finished.", "持续运行，直到指定的目标完全完成。"],
+    ["Run an instruction on a recurring schedule or as a one-time timer.", "按周期计划或作为一次性定时器运行指令。"],
+    ["Invoke a browser agent for web tasks.", "调用浏览器代理执行网页任务。"],
+    ["Interview me to align on a plan.", "通过访谈与我对齐方案。"],
+    ["Invoke a team of agents to autonomously tackle large projects.", "调用 Agent 团队自主应对大型项目。"],
+    // 远程自动化 3 条旧正则半英半中碰撞修复
+    ["Set up or change a remote automation in chat", "在对话中设置或修改远程自动化"],
+    ["Set up remote automation in chat", "在对话中设置远程自动化"],
+    ["Set up in chat", "在对话中设置"],
+    // 技能筛选、插件标签页、展开更多与返回导航全中文映射
+    ["Filter skills and rules: Built In", "筛选技能与规则：内置"],
+    ["Accounts, setup required", "账号，需要完成配置"],
+    ["See 5 more skills and rules", "再查看 5 项技能与规则"],
+    ["Back to Settings", "返回设置"],
+    // 带边界空格文本节点（trim 后同步命中并保留前后空白）
+    ["Opened from ", "打开来源： "],
+    [" · Offline", " · 离线"],
+  ].map(([en, zh]) => ({ en, zh, el: makeEl("span", { parent: rootBody, text: en }) }));
+
+  // 2. 引擎缺口 B：删除网络密钥 / 环境变量 / 远程技能复合内联弹窗（独立 "?" 与合并 "?" 两种形态）
+  const delSecretSplit = makeEl("p", { parent: rootBody });
+  makeText("Are you sure you want to delete", delSecretSplit);
+  makeText(" ", delSecretSplit);
+  makeEl("strong", { parent: delSecretSplit, text: "MySecret" });
+  makeText("?", delSecretSplit);
+  makeText(" ", delSecretSplit);
+  makeText("Deleted secrets cannot be recovered.", delSecretSplit);
+
+  const delEnvSplit = makeEl("p", { parent: rootBody });
+  makeText("Are you sure you want to delete", delEnvSplit);
+  makeText(" ", delEnvSplit);
+  makeEl("strong", { parent: delEnvSplit, text: "API_HOST" });
+  makeText("?", delEnvSplit);
+  makeText(" ", delEnvSplit);
+  makeText("Deleted environment variables cannot be recovered.", delEnvSplit);
+
+  const delEnvMerged = makeEl("p", { parent: rootBody });
+  makeText("Are you sure you want to delete ", delEnvMerged);
+  makeEl("strong", { parent: delEnvMerged, text: "DB_URL" });
+  makeText("? Deleted environment variables cannot be recovered.", delEnvMerged);
+
+  const delSkillSplit = makeEl("p", { parent: rootBody });
+  makeText("Are you sure you want to delete", delSkillSplit);
+  makeText(" ", delSkillSplit);
+  makeEl("strong", { parent: delSkillSplit, text: "my-skill" });
+  makeText("?", delSkillSplit);
+  makeText(" ", delSkillSplit);
+  makeText("This removes it from your remote personal skills.", delSkillSplit);
+
+  // 3. 普通自定义扩展卡片中 v2.38.0 新增 8 个短徽章放行 + 扩展名称隔离 + 扩展按钮动作属性
+  const v238CustCard = makeEl("div", { parent: rootBody, attrs: { "data-testid": "customization-card", "data-card-name": "Browser" } });
+  const v238NameWrap = makeEl("div", { parent: v238CustCard, classes: ["font-medium", "text-foreground", "truncate"] });
+  const v238NameBtn = makeEl("button", { parent: v238NameWrap, classes: ["after:inset-0"], text: "Browser" });
+  const badgeLocal = makeEl("span", { parent: v238CustCard, text: "Available Locally" });
+  const badgeRemote = makeEl("span", { parent: v238CustCard, text: "Available in Remote" });
+  const badgeRule = makeEl("span", { parent: v238CustCard, text: "Rule" });
+  const badgeOpenSkill = makeEl("span", { parent: v238CustCard, text: "Open skill page" });
+
+  const actionBtns = [
+    ["Configure My Secret Entry", "配置 My Secret Entry"],
+    ["Replace My Secret Entry", "替换 My Secret Entry"],
+    ["Trust F:\\github\\repo", "信任 F:\\github\\repo"],
+    ["Untrust F:\\github\\repo", "取消信任 F:\\github\\repo"],
+    ["Connect Linear Workspace", "连接 Linear Workspace"],
+    ["Disconnect Linear Workspace", "断开 Linear Workspace"],
+  ].map(([aria, exp]) => ({
+    exp,
+    el: makeEl("button", { parent: rootBody, attrs: { "aria-label": aria }, text: "Open" }),
+  }));
+
+  // 4. 启动真实 dom-translator.js
+  vm.runInNewContext(domCode, env.sandbox);
+
+  for (const item of screenshotTexts) {
+    assert.equal(item.el.textContent, item.zh, `文案 ${item.en} 应准确译出`);
+  }
+  assert.equal(delSecretSplit.textContent, "确定要删除 MySecret 吗？已删除的密钥无法恢复。");
+  assert.equal(delEnvSplit.textContent, "确定要删除 API_HOST 吗？已删除的环境变量无法恢复。");
+  assert.equal(delEnvMerged.textContent, "确定要删除 DB_URL 吗？已删除的环境变量无法恢复。");
+  assert.equal(delSkillSplit.textContent, "确定要删除 my-skill 吗？这将从您的远程个人技能中移除它。");
+
+  assert.equal(v238NameBtn.textContent, "Browser", "普通卡片名称按钮必须保持隔离");
+  assert.equal(badgeLocal.textContent, "本地可用");
+  assert.equal(badgeRemote.textContent, "远程可用");
+  assert.equal(badgeRule.textContent, "规则");
+  assert.equal(badgeOpenSkill.textContent, "打开技能页面");
+  for (const b of actionBtns) {
+    assert.equal(b.el.getAttribute("aria-label"), b.exp);
+  }
+
+  // 5. 引擎缺口 A：模拟 React 动态单独挂载 <input role="combobox" placeholder="Search settings">
+  //    通过 MutationObserver childList 单独加入该 <input>，必须立即翻译其属性且绝不触碰内部子节点
+  const obs = env.getObserver();
+  const dynamicSearchInput = makeEl("input", {
+    parent: rootBody,
+    attrs: {
+      type: "text",
+      role: "combobox",
+      "aria-label": "Search settings",
+      placeholder: "Search settings",
+      "data-testid": "settings-search-input",
+    },
+    text: "Search settings",
+  });
+  obs.cb([{ type: "childList", target: rootBody, addedNodes: [dynamicSearchInput] }]);
+  env.flushAllTimers();
+
+  assert.equal(dynamicSearchInput.getAttribute("placeholder"), "搜索设置", "动态单独挂载的 <input> placeholder 必须立即翻译");
+  assert.equal(dynamicSearchInput.getAttribute("aria-label"), "搜索设置", "动态单独挂载的 <input> aria-label 必须立即翻译");
+  assert.equal(dynamicSearchInput.textContent, "Search settings", "可编辑元素内部文本节点绝不可被篡改");
+});
+
+test("Antigravity v2.38.0 蜂群边车新增词条、复合时长/回退原因模板与 7 处物理隔离加固", async () => {
+  const swarmCode = await read("resources/antigravity/swarm-translator.js");
+  const env = createDomTranslatorSandbox();
+  const { rootBody, makeEl, makeText } = env;
+  env.fakeDoc.title = "Swarm";
+
+  // 1. 新增静态词条与动态模板
+  const cases = [
+    ["Exporting…", "正在导出…"],
+    ["Nothing to export yet.", "暂无可导出的内容。"],
+    ["3 of 5", "3 / 5"],
+    ["tasks done", "项任务已完成"],
+    ["threads", "个线程"],
+    ["Remote", "远程"],
+    ["queued", "排队中"],
+    ["archived", "已归档"],
+    ["worker-1: no progress, and not waiting on the board for 2h 15m", "worker-1：暂无进展，且未在公告板等待（已持续 2 小时 15 分）"],
+    ["worker-1: no progress, and not waiting on the board for 5m 12s", "worker-1：暂无进展，且未在公告板等待（已持续 5 分 12 秒）"],
+    ["worker-1: no progress, and not waiting on the board for 45s", "worker-1：暂无进展，且未在公告板等待（已持续 45 秒）"],
+    ["worker-1: no progress, and not waiting on the board", "worker-1：暂无进展，且未在公告板等待"],
+    ["coordinator → worker-1: 3 direct, 2 via @all", "coordinator → worker-1：3 次直接提及，2 次通过 @all 广播"],
+    ["worker-1 (not on the roster)", "worker-1（不在名册中）"],
+    ["of 12 · #3 at 9:30 AM (+1m 05s)", "/ 共 12 条 · #3 于 9:30 AM（+1 分 05 秒）"],
+    ["read #12 · updated 3m 05s ago", "已读至 #12 · 3 分 05 秒前更新"],
+    ["read #12 · updated 2h 15m ago", "已读至 #12 · 2 小时 15 分前更新"],
+    ["over 42s", "跨度 42 秒"],
+    ["over 3m 05s", "跨度 3 分 05 秒"],
+    ["over 2h 15m", "跨度 2 小时 15 分"],
+    ["· 12.3 KB · 42 lines", "· 12.3 KB · 42 行"],
+    ["overview · from the narrator's notes · no view.html yet", "概览 · 来自叙事者记录 · 尚无 view.html"],
+    ["overview · from the narrator's notes · view.html is over 64 KB", "概览 · 来自叙事者记录 · view.html 超过 64 KB"],
+    ["overview · from the narrator's notes · loading the narrator view", "概览 · 来自叙事者记录 · 正在加载叙事者视图"],
+    ["overview · from the narrator's notes · the narrator's view failed (it navigated away)", "概览 · 来自叙事者记录 · 叙事者视图加载失败（页面发生了跳转）"],
+    ["Copied “user feedback on card c1:”. Paste it to the coordinator on tokyo.", "已复制“user feedback on card c1:”。请粘贴给位于 tokyo 的协调者。"],
+    ["Tell it “check build” to the coordinator on tokyo.", "请将“check build”告知位于 tokyo 的协调者。"],
+    ["Auth · 2/4 done · @worker-1", "Auth · 已完成 2/4 · @worker-1"],
+    ["Auth · no tasks", "Auth · 暂无任务"],
+    // 确认普通正文中的 "on tokyo-box" 不误伤，仅多行 tooltip 生效
+    ["on tokyo-box", "on tokyo-box"],
+  ].map(([en, zh]) => ({ en, zh, el: makeEl("span", { parent: rootBody, text: en }) }));
+
+  const hostTipEl = makeEl("span", { parent: rootBody, attrs: { title: "worker-1\non tokyo-box\ncreated by coordinator" } });
+
+  // 2. 7 处新增隔离区
+  const cbCard = makeEl("div", { parent: rootBody, classes: ["o2-cb"] });
+  const cbTitle = makeEl("b", { parent: cbCard, text: "Board" });
+  const cbSummary = makeEl("p", { parent: cbCard, text: "Running" });
+  const cbWho = makeEl("span", { parent: rootBody, classes: ["o2-who"], text: "Done" });
+
+  const thnP = makeEl("p", { parent: rootBody, classes: ["o2-thn"] });
+  const thnBadge = makeEl("span", { parent: thnP, text: "Now" });
+  const thnBody = makeText("Running", thnP);
+
+  const runPh = makeEl("span", { parent: rootBody, classes: ["o2-runph"], text: "Overview" });
+  const rawMeta = makeEl("div", { parent: rootBody, classes: ["raw-meta"] });
+  const rawPath = makeEl("span", { parent: rawMeta, classes: ["path"], text: "Board" });
+  const ovWho = makeEl("span", { parent: rootBody, classes: ["ov-who"], text: "Live" });
+
+  const memberFilterWorker = makeEl("button", { parent: rootBody, classes: ["o2-m"] });
+  const memberFilterWorkerSpan = makeEl("span", { parent: memberFilterWorker, text: "Done" });
+  const memberFilterAll = makeEl("button", { parent: rootBody, classes: ["o2-m", "all"] });
+  const memberFilterAllSpan = makeEl("span", { parent: memberFilterAll, text: "All" });
+
+  const hvSvg = makeEl("svg", { parent: rootBody, classes: ["hv-svg"] });
+  const hvCoord = makeEl("text", { parent: hvSvg, classes: ["hv-t"], text: "Coordinator" });
+  const hvCustomThread = makeEl("text", { parent: hvSvg, classes: ["hv-t"], text: "Board" });
+  const hvCount = makeEl("text", { parent: hvSvg, classes: ["hv-n"], text: "3 of 5" });
+
+  // 注意：为极简测试沙箱兼容 :not(.all)，扩展 .o2-m:not(.all) span 校验
+  const origClosest = memberFilterWorkerSpan.closest.bind(memberFilterWorkerSpan);
+  memberFilterWorkerSpan.closest = (sel) => {
+    if (sel.includes(".o2-m:not(.all) span") && !memberFilterWorker.classList.contains("all")) return memberFilterWorkerSpan;
+    return origClosest(sel);
+  };
+
+  const swarmSandbox = {
+    document: env.fakeDoc,
+    console, Map, Set, Object, Array, RegExp, String, Promise, queueMicrotask,
+    MutationObserver: class { observe() {} disconnect() {} },
+  };
+  swarmSandbox.window = swarmSandbox;
+  vm.runInNewContext(swarmCode, swarmSandbox);
+
+  for (const item of cases) {
+    assert.equal(item.el.textContent, item.zh, `蜂群文案 ${item.en} 应准确译出`);
+  }
+  assert.equal(hostTipEl.getAttribute("title"), "worker-1\n运行于 tokyo-box\n由 coordinator 创建");
+
+  // 7 处隔离区严格保持原样，且非隔离兄弟正常翻译
+  assert.equal(cbTitle.textContent, "Board", ".o2-cb b 任务标题必须隔离");
+  assert.equal(cbSummary.textContent, "Running", ".o2-cb p 任务摘要必须隔离");
+  assert.equal(cbWho.textContent, "Done", ".o2-who 成员代号必须隔离");
+  assert.equal(thnBadge.textContent, "当前", ".o2-thn > span 标签仍需正常翻译");
+  assert.equal(thnBody.nodeValue, "Running", ".o2-thn 自由进度正文必须隔离");
+  assert.equal(runPh.textContent, "Overview", ".o2-runph 自定义阶段标签必须隔离");
+  assert.equal(rawPath.textContent, "Board", ".raw-meta .path 文件路径必须隔离");
+  assert.equal(ovWho.textContent, "Live", ".ov-who 叙事者代号必须隔离");
+  assert.equal(memberFilterWorkerSpan.textContent, "Done", "成员筛选代号必须隔离");
+  assert.equal(memberFilterAllSpan.textContent, "全部", "All 按钮仍需正常翻译");
+  assert.equal(hvCoord.textContent, "协调者", "中心 Coordinator 节点应正常翻译");
+  assert.equal(hvCustomThread.textContent, "Board", "蜂巢图自定义线程名绝不可被误翻");
+  assert.equal(hvCount.textContent, "3 / 5", "蜂巢图计数文本 .hv-n 应正常翻译");
+});
+
+test("Antigravity v2.38.0 原生菜单与系统托盘翻译：覆盖新增项、动态计数、原英文查找兼容与 macOS 更新回调保护", async () => {
+  const menuCode = await read("resources/antigravity/menu-translator.js");
+
+  const invokedActions = [];
+  const fakeUpdater = {
+    updateActions: {
+      "Check for Updates": () => invokedActions.push("check"),
+      "Checking for Updates...": undefined,
+      "Downloading Update...": undefined,
+      "Restart to Update": () => invokedActions.push("restart"),
+    },
+  };
+
+  // 模拟真实 Electron MenuItem：原型链定义 label getter/setter 且仅拷贝标准属性（剥离 _agOrigLabel 等自定义字段）
+  class FakeElectronMenuItem {
+    constructor(opt) {
+      this._nativeLabel = opt.label;
+      this.id = opt.id;
+      this.enabled = opt.enabled;
+      this.click = opt.click;
+      if (Array.isArray(opt.submenu)) {
+        const subItems = opt.submenu.map((s) => new FakeElectronMenuItem(s));
+        this.submenu = {
+          items: subItems,
+          insert(pos, it) {
+            this.items.splice(pos, 0, it instanceof FakeElectronMenuItem ? it : new FakeElectronMenuItem(it));
+          },
+        };
+      }
+    }
+    get label() {
+      return this._nativeLabel;
+    }
+    set label(v) {
+      this._nativeLabel = v;
+    }
+  }
+
+  let currentAppMenu = null;
+  let lastTrayMenu = null;
+  const fakeMenu = {
+    buildFromTemplate(tpl) {
+      return {
+        items: tpl.map((opt) => (opt && typeof opt === "object" ? new FakeElectronMenuItem(opt) : opt)),
+      };
+    },
+    getApplicationMenu() {
+      return currentAppMenu;
+    },
+    setApplicationMenu(menu) {
+      currentAppMenu = menu;
+    },
+  };
+  class FakeTray {
+    setContextMenu(menu) {
+      lastTrayMenu = menu;
+    }
+  }
+
+  vm.runInNewContext(menuCode, {
+    require: (id) => {
+      if (id === "electron") return { Menu: fakeMenu, Tray: FakeTray };
+      if (id === "./updater") return fakeUpdater;
+      return {};
+    },
+    console,
+  });
+
+  // 1. 验证新增菜单、托盘模板词条与计算机操作托盘行状态后缀，且不污染调用方原 template 数组
+  const rawTrayTpl = [
+    { id: "running-agents", label: "No agents running", enabled: false },
+    { label: "Open Antigravity" },
+    { label: "Review in Hub" },
+    { label: "Deny && Stop" },
+    { label: "Stop" },
+    { label: "Stop all agents" },
+    { label: "Connection info…" },
+    { label: "Quit" },
+    { label: "Agent — Chrome · Needs confirmation" },
+    { label: "Agent — Terminal · Needs permission" },
+    { label: "Agent · You're in control" },
+    { label: "Agent · Working" },
+  ];
+  const trayMenu = fakeMenu.buildFromTemplate(rawTrayTpl);
+  assert.equal(rawTrayTpl[0].label, "No agents running", "buildFromTemplate 不得原地污染调用方传入模板");
+  assert.equal(trayMenu.items[0].label, "当前无运行中的智能体");
+  assert.equal(trayMenu.items[1].label, "打开 Antigravity");
+  assert.equal(trayMenu.items[2].label, "在 Hub 中审查");
+  assert.equal(trayMenu.items[3].label, "拒绝并停止");
+  assert.equal(trayMenu.items[4].label, "停止");
+  assert.equal(trayMenu.items[5].label, "停止所有智能体");
+  assert.equal(trayMenu.items[6].label, "连接信息…");
+  assert.equal(trayMenu.items[7].label, "退出");
+  assert.equal(trayMenu.items[8].label, "Agent — Chrome · 需要确认");
+  assert.equal(trayMenu.items[9].label, "Agent — Terminal · 需要权限");
+  assert.equal(trayMenu.items[10].label, "Agent · 您正在控制");
+  assert.equal(trayMenu.items[11].label, "Agent · 工作中");
+
+  // 2. 验证 Tray.prototype.setContextMenu 动态接管 updateTrayAgentCount、异步插入项与 withSection 混入既有 MenuItem 实例
+  const tray = new FakeTray();
+  trayMenu.items[0].label = "1 agent running";
+  tray.setContextMenu(trayMenu);
+  assert.equal(lastTrayMenu.items[0].label, "1 个运行中的智能体");
+
+  // 模拟 dist/tray.js withSection(menu, section, 0)：将普通模板项与既有 FakeElectronMenuItem 实例混传给 buildFromTemplate
+  const withComputerSection = fakeMenu.buildFromTemplate([
+    { label: "Agent — Chrome · Needs confirmation" },
+    { label: "Stop all agents" },
+    { type: "separator" },
+    ...trayMenu.items.slice(0, 3),
+  ]);
+  assert.equal(withComputerSection.items[0].label, "Agent — Chrome · 需要确认");
+  assert.equal(withComputerSection.items[1].label, "停止所有智能体");
+  assert.equal(withComputerSection.items[3].label, "1 个运行中的智能体", "withSection 混入既有 MenuItem 实例时不得丢弃原型 label");
+  assert.equal(withComputerSection.items[4].label, "打开 Antigravity", "withSection 混入既有 MenuItem 实例时不得丢弃原型 label");
+  assert.equal(withComputerSection.items[5].label, "在 Hub 中审查", "withSection 混入既有 MenuItem 实例时不得丢弃原型 label");
+
+  trayMenu.items[0].label = "3 agents running";
+  trayMenu.items.push(
+    new FakeElectronMenuItem({ label: "Connect to WSL" }),
+    new FakeElectronMenuItem({ label: "Reopen Locally" })
+  );
+  tray.setContextMenu(trayMenu);
+  assert.equal(lastTrayMenu.items[0].label, "3 个运行中的智能体");
+  assert.equal(lastTrayMenu.items[12].label, "连接到 WSL");
+  assert.equal(lastTrayMenu.items[13].label, "在本地重新打开");
+
+  // 3. 验证真实 Electron 剥离自定义属性链路：
+  //    buildFromTemplate -> setApplicationMenu -> getApplicationMenu().items.find(i => i.label === 'File')
+  const rawAppTpl = [
+    {
+      label: "Antigravity",
+      submenu: [
+        {
+          id: "check-for-updates",
+          label: "Check for Updates",
+          click(menuItem) {
+            const action = fakeUpdater.updateActions[menuItem.label];
+            action?.();
+          },
+        },
+      ],
+    },
+    { label: "File", submenu: [{ label: "New Window" }] },
+    { label: "Edit", submenu: [{ label: "Paste and Match Style" }, { label: "Delete" }] },
+    { label: "Help", submenu: [{ label: "Docs" }] },
+  ];
+  const builtAppMenu = fakeMenu.buildFromTemplate(rawAppTpl);
+  assert.equal(rawAppTpl[1].label, "File", "原应用菜单模板不得被原地改写");
+  fakeMenu.setApplicationMenu(builtAppMenu);
+
+  const liveAppMenu = fakeMenu.getApplicationMenu();
+  assert.equal(liveAppMenu.items[1].label, "文件");
+  assert.equal(liveAppMenu.items[2].submenu.items[0].label, "粘贴并匹配样式");
+  assert.equal(liveAppMenu.items[2].submenu.items[1].label, "删除");
+  assert.equal(liveAppMenu.items[3].submenu.items[0].label, "文档");
+
+  // 模拟剥离 _agOrigLabel 后，依然能依靠中→英反向兜底表找到 'File' 与 'Help'
+  delete liveAppMenu.items[1]._agOrigLabel;
+  const foundFile = liveAppMenu.items.find((it) => it.label === "File");
+  assert.ok(foundFile, "经 buildFromTemplate 构造且剥离自定义属性后，仍必须支持按原英文 'File' 查找到父菜单");
+  foundFile.submenu.insert(1, { label: "Connect to WSL" });
+  foundFile.submenu.insert(2, { label: "Reopen Locally" });
+  fakeMenu.setApplicationMenu(liveAppMenu);
+  assert.equal(foundFile.submenu.items[1].label, "连接到 WSL");
+  assert.equal(foundFile.submenu.items[2].label, "在本地重新打开");
+
+  // 4. 验证 dist/updater.js 直接执行 item.label = step（不重新调用 setApplicationMenu）仍实时显示中文且保留原生原型 setter 通知与点击回调
+  const updateItem = liveAppMenu.items[0].submenu.items[0];
+  assert.equal(updateItem.label, "检查更新");
+  assert.equal(updateItem._nativeLabel, "检查更新", "原生原型 setter 必须收到翻译后的中文标签");
+
+  updateItem.click(updateItem);
+  assert.deepEqual(invokedActions, ["check"], "点击已汉化的检查更新菜单项必须触发原始英文回调");
+
+  // 模拟 updater.js updateMenuState 直接修改 item.label（不调 setApplicationMenu）
+  updateItem.label = "Checking for Updates...";
+  assert.equal(updateItem.label, "正在检查更新...", "直接赋值 Checking for Updates... 必须即时显示中文");
+  assert.equal(updateItem._nativeLabel, "正在检查更新...", "直接赋值必须透传至原生原型 setter");
+
+  updateItem.label = "Restart to Update";
+  assert.equal(updateItem.label, "重启以应用更新", "直接赋值 Restart to Update 必须即时显示中文");
+  assert.equal(updateItem._nativeLabel, "重启以应用更新");
+  updateItem.click(updateItem);
+  assert.deepEqual(invokedActions, ["check", "restart"], "更新切换为重启以应用更新后点击回调同样必须生效");
 });
