@@ -13,10 +13,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 BUNDLE = "ClaudeDesktop-ZH-CN.app"
 PREFIX = f"ClaudeDesktop-ZH-CN-macOS-{VERSION}"
-FIXED_ZIP_TIME = (2026, 12, 4, 0, 0, 0)
+FIXED_ZIP_TIME = (2026, 12, 6, 0, 0, 0)
 
 
 def build_package(output_dir: Path | None = None) -> tuple[Path, str, int]:
@@ -60,7 +60,7 @@ exec /usr/bin/open -a Terminal "$CONTENTS/Resources/launch.command"
         if path.is_file():
             add(f"{payload}/resources/{path.name}", path.read_bytes())
 
-    # 打包 Antigravity 全部 v0.6.0 汉化资源（主界面、菜单、蜂群边车、斜杠命令与上游许可）
+    # 打包 Antigravity 全部 v0.7.0 汉化资源（主界面、菜单、蜂群边车、斜杠命令与上游许可）
     ag_dir = ROOT / "resources" / "antigravity"
     for path in sorted(ag_dir.iterdir()):
         if path.is_file():

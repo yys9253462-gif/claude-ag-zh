@@ -60,7 +60,17 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
   try {
     const appDir = join(tempRoot, "Programs", "antigravity");
     const resDir = join(appDir, "resources");
-    await mkdir(resDir, { recursive: true });
+    const binDir = join(resDir, "bin");
+    await mkdir(binDir, { recursive: true });
+    const fakeLsPath = join(binDir, "language_server.exe");
+    const fakeLsOrig = Buffer.concat([
+      Buffer.from("MZ_FAKE_HEADER_0000"),
+      Buffer.from("Respond with ONLY a short conversation title (3-5 words, title-cased, no prefix) describing the USER's intent.", "utf8"),
+      Buffer.from("\0MID_GAP\0"),
+      Buffer.from('Reply with only a plain 3 to 6 word title in sentence case, with no quotes or trailing period, naming what the USER worked on; use the replies only as context. For example: Fixing the login redirect bug, or Planning the websocket rollout.', "utf8"),
+      Buffer.from("TAIL_9999"),
+    ]);
+    await writeFile(fakeLsPath, fakeLsOrig);
 
     const originalAsar = buildMiniAsar({
       "preload.js": "console.log('preload-origin');\n",
@@ -101,6 +111,13 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
     assert.match(loading, /minimize: '最小化'/);
     assert.match(loading, /maximize: '最大化'/);
     assert.match(loading, /close: '关闭'/);
+    const patchedLs = await readFile(fakeLsPath);
+    assert.equal(patchedLs.length, fakeLsOrig.length, "language_server.exe 原位修补不得改变文件字节长度");
+    assert.ok(patchedLs.includes(Buffer.from("Simplified Chinese title", "utf8")), "应写入简体中文标题指令");
+    assert.ok(patchedLs.includes(Buffer.from("修复登录跳转缺陷", "utf8")), "应写入简体中文章节标题示例");
+    assert.equal(patchedLs.includes(Buffer.from("3-5 words, title-cased", "utf8")), false, "原英文标题指令应被替换");
+    const lsBackup = await readFile(join(binDir, "language_server.exe.orig"));
+    assert.deepEqual(lsBackup, fakeLsOrig, "原厂 language_server.exe 备份必须逐字节一致");
 
     // 2. 重复安装（热更新词典，不重复叠加两份）
     const reinstallRes = spawnSync("powershell.exe", [
@@ -112,6 +129,8 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
     assert.equal(preloadAfter.split("Antigravity Chinese Localization Engine").length - 1, 1);
     const redirectsAfter = await readFile(join(resDir, "app", "dist", "redirects.js"), "utf8");
     assert.equal(redirectsAfter.split("Antigravity Chinese Localization Engine - Swarm").length - 1, 1);
+    assert.match(reinstallRes.stdout, /已是简体中文版本/, "二次安装应幂等跳过语言服务器修补");
+    assert.deepEqual(await readFile(join(binDir, "language_server.exe.orig")), fakeLsOrig, "二次安装不得覆盖原厂备份");
 
     // 3. 还原官方文件
     const uninstallRes = spawnSync("powershell.exe", [
@@ -124,6 +143,8 @@ test("Antigravity 沙箱端到端：ASAR 解包、幂等注入与无损还原", 
     assert.equal(Buffer.compare(restoredBuf, originalAsar), 0, "还原后的 app.asar 应与原版逐字节一致");
     await assert.rejects(() => stat(asarPath + ".disabled"));
     await assert.rejects(() => stat(join(resDir, "app")));
+    await assert.rejects(() => stat(join(binDir, "language_server.exe.orig")));
+    assert.deepEqual(await readFile(fakeLsPath), fakeLsOrig, "卸载后 language_server.exe 必须逐字节还原为原厂文件");
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

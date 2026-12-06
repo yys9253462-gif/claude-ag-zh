@@ -95,6 +95,11 @@ fw_path.parent.mkdir(parents=True, exist_ok=True)
 orig_digest = core.compute_integrity_dictionary_digest(integrity_dict).encode("ascii")
 fw_path.write_bytes(b"HEADER" + core.INTEGRITY_DIGEST_SENTINEL + b"10" + orig_digest + b"TRAILER")
 
+ls_path = app / "Contents/Resources/bin/language_server"
+ls_path.parent.mkdir(parents=True, exist_ok=True)
+orig_ls_blob = b"MACH_FAKE" + ag.LS_TITLE_PROMPT_PAIRS[0][0] + b"\\x00SEP\\x00" + ag.LS_TITLE_PROMPT_PAIRS[1][0] + b"END"
+ls_path.write_bytes(orig_ls_blob)
+
 res_dir = repo / "resources/antigravity"
 
 # 1. 首次安装
@@ -106,6 +111,13 @@ assert "dist/swarm-translator.js" in res1["injected"]
 assert "dist/tray.js" in res1["injected"]
 assert "dist/loadingOverlay.js" in res1["injected"]
 assert res1["integrity_updated"] is True
+assert res1["language_server_titles"]["status"] == "patched"
+assert res1["language_server_titles"]["patched"] == 2
+patched_ls_blob = ls_path.read_bytes()
+assert len(patched_ls_blob) == len(orig_ls_blob)
+assert b"Simplified Chinese title" in patched_ls_blob
+assert "修复登录跳转缺陷".encode("utf-8") in patched_ls_blob
+assert b"3-5 words, title-cased" not in patched_ls_blob
 
 # 校验修补后的 ASAR：目标全注入、unpacked/executable 完整保留、原字节与外部文件原封不动
 patched_data = asar_path.read_bytes()
@@ -146,6 +158,7 @@ restored = ag.restore_antigravity(app, skip_quit=True)
 assert restored is True
 assert len(ag.list_backups(app)) == 0
 assert asar_path.read_bytes() == orig_blob
+assert ls_path.read_bytes() == orig_ls_blob
 info_restored = plistlib.loads(info_plist.read_bytes())
 assert info_restored["ElectronAsarIntegrity"]["Resources/app.asar"]["hash"] == orig_hash
 core.verify_integrity_digest_slot(app, info_restored["ElectronAsarIntegrity"])
@@ -196,7 +209,7 @@ raise SystemExit("Expected SystemExit for path traversal!")
   }
 });
 
-test("macOS 0.6.0 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
+test("macOS 0.7.0 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
   const tempDir = await mkdtemp(join(tmpdir(), "ag-macos-pkg-"));
   try {
     const pyScript = `
@@ -242,7 +255,7 @@ with zipfile.ZipFile(zip1) as zf:
     launch_bytes = zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/launch.command")
     assert b"\\r" not in launch_bytes, "launch.command must use LF line endings"
     plist = plistlib.loads(zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Info.plist"))
-    assert plist["CFBundleShortVersionString"] == "0.6.0"
+    assert plist["CFBundleShortVersionString"] == "0.7.0"
 
 print(f"MACOS_PKG_OK sha={sha1} files={cnt1}")
 `;

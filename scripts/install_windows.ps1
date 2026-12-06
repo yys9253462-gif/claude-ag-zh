@@ -37,15 +37,25 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Disable-ConsoleQuickEdit {
-    try {
-        if ([Console]::IsInputRedirected) { return }
-        if (-not ("ClaudeZh.ConsoleModeHelper" -as [type])) {
-            Add-Type -TypeDefinition @"
+# 统一单次编译 C# 高性能引擎（兼容 Windows PowerShell 5.1 / .NET Framework 4.x / C# 5.0）：
+# 汇总控制台模式、BMH 可执行文件完整性扫描、轻量零依赖 JSON 读写器、词库高速合并、
+# Aho-Corasick 顺序零漂移硬编码替换、零落盘流式差量 ASAR 修补与快速 ASAR 打包。
+$script:ClaudeZhFastEngineSource = @'
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
-namespace ClaudeZh {
-    public static class ConsoleModeHelper {
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ClaudeZh
+{
+    public static class ConsoleModeHelper
+    {
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr GetStdHandle(int nStdHandle);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -53,19 +63,2745 @@ namespace ClaudeZh {
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
-        public static void DisableQuickEdit() {
+        public static void DisableQuickEdit()
+        {
             IntPtr handle = GetStdHandle(-10);
             if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return;
             uint mode;
             if (!GetConsoleMode(handle, out mode)) return;
-            mode &= ~0x0040u; // ENABLE_QUICK_EDIT_MODE
-            mode |= 0x0080u;  // ENABLE_EXTENDED_FLAGS
+            mode &= ~0x0040u; // 禁用快速编辑模式
+            mode |= 0x0080u;  // 启用扩展标志
             SetConsoleMode(handle, mode);
         }
     }
-}
-"@ -ErrorAction Stop | Out-Null
+
+    public static class ExeIntegrityScanner
+    {
+        private static readonly byte[] CommonTail = Encoding.ASCII.GetBytes("\",\"alg\":\"SHA256\",\"value\":\"");
+        private static readonly int[] TailSkip = BuildBmhSkip(CommonTail);
+
+        private static int[] BuildBmhSkip(byte[] pattern)
+        {
+            int[] skip = new int[256];
+            int len = pattern.Length;
+            for (int i = 0; i < 256; i++) skip[i] = len;
+            for (int i = 0; i < len - 1; i++) skip[pattern[i]] = len - 1 - i;
+            return skip;
         }
+
+        private static byte[][] BuildCandidatePrefixes(string asarName)
+        {
+            string bs = "\\";
+            string fw = "/";
+            return new byte[][]
+            {
+                Encoding.ASCII.GetBytes("{\"file\":\"resources" + bs + bs + asarName),
+                Encoding.ASCII.GetBytes("resources" + bs + bs + asarName),
+                Encoding.ASCII.GetBytes("{\"file\":\"resources" + fw + asarName),
+                Encoding.ASCII.GetBytes("resources" + fw + asarName),
+                Encoding.ASCII.GetBytes("resources" + bs + asarName)
+            };
+        }
+
+        private static bool IsHex64(byte[] buf, int offset)
+        {
+            for (int i = 0; i < 64; i++)
+            {
+                byte b = buf[offset + i];
+                bool ok = (b >= (byte)'0' && b <= (byte)'9') ||
+                          (b >= (byte)'a' && b <= (byte)'f') ||
+                          (b >= (byte)'A' && b <= (byte)'F');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        private static bool MatchBackward(byte[] buf, int endPos, byte[] prefix)
+        {
+            int start = endPos - prefix.Length;
+            if (start < 0) return false;
+            for (int i = 0; i < prefix.Length; i++)
+            {
+                if (buf[start + i] != prefix[i]) return false;
+            }
+            return true;
+        }
+
+        public static long[] FindHashOffsets(string exePath, string[] asarNames)
+        {
+            int targetCount = asarNames.Length;
+            byte[][][] prefixes = new byte[targetCount][][];
+            int maxPrefixLen = 0;
+            for (int t = 0; t < targetCount; t++)
+            {
+                prefixes[t] = BuildCandidatePrefixes(asarNames[t]);
+                for (int c = 0; c < prefixes[t].Length; c++)
+                {
+                    if (prefixes[t][c].Length > maxPrefixLen) maxPrefixLen = prefixes[t][c].Length;
+                }
+            }
+
+            int tailLen = CommonTail.Length;
+            int tailLast = tailLen - 1;
+            int maxPatLen = maxPrefixLen + tailLen;
+            int[,] hitCounts = new int[targetCount, 5];
+            long[,] firstOffsets = new long[targetCount, 5];
+            for (int t = 0; t < targetCount; t++)
+            {
+                for (int c = 0; c < 5; c++) firstOffsets[t, c] = -1L;
+            }
+
+            const int chunkSize = 4 * 1024 * 1024;
+            int overlap = maxPatLen - 1;
+            byte[] buffer = new byte[chunkSize + overlap];
+
+            using (FileStream fs = File.Open(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                int carry = 0;
+                long basePos = 0L;
+                while (true)
+                {
+                    int read = fs.Read(buffer, carry, chunkSize);
+                    if (read <= 0) break;
+                    int total = carry + read;
+                    long blockFileOffset = basePos - carry;
+
+                    int pos = 0;
+                    int limit = total - tailLen;
+                    while (pos <= limit)
+                    {
+                        int k = tailLast;
+                        while (k >= 0 && buffer[pos + k] == CommonTail[k]) k--;
+                        if (k < 0)
+                        {
+                            for (int t = 0; t < targetCount; t++)
+                            {
+                                byte[][] cands = prefixes[t];
+                                for (int c = 0; c < cands.Length; c++)
+                                {
+                                    if (hitCounts[t, c] >= 2) continue;
+                                    byte[] pref = cands[c];
+                                    if (MatchBackward(buffer, pos, pref))
+                                    {
+                                        long absStart = blockFileOffset + (pos - pref.Length);
+                                        if (hitCounts[t, c] == 0 || absStart != firstOffsets[t, c])
+                                        {
+                                            if (hitCounts[t, c] == 0) firstOffsets[t, c] = absStart;
+                                            hitCounts[t, c]++;
+                                        }
+                                    }
+                                }
+                            }
+                            pos += 1;
+                        }
+                        else
+                        {
+                            pos += TailSkip[buffer[pos + tailLast]];
+                        }
+                    }
+
+                    if (total > overlap)
+                    {
+                        Buffer.BlockCopy(buffer, total - overlap, buffer, 0, overlap);
+                        carry = overlap;
+                    }
+                    else
+                    {
+                        carry = total;
+                    }
+                    basePos += read;
+                }
+            }
+
+            long[] results = new long[targetCount];
+            for (int t = 0; t < targetCount; t++)
+            {
+                long found = -1L;
+                for (int c = 0; c < 5; c++)
+                {
+                    if (hitCounts[t, c] == 0) continue;
+                    if (hitCounts[t, c] > 1)
+                    {
+                        throw new InvalidOperationException(
+                            "Could not find a unique Claude.exe " + asarNames[t] + " integrity marker. Claude bundle format may have changed.");
+                    }
+                    found = firstOffsets[t, c] + prefixes[t][c].Length + tailLen;
+                    break;
+                }
+                if (found < 0)
+                {
+                    throw new InvalidOperationException(
+                        "Could not find Claude.exe " + asarNames[t] + " integrity marker. Claude bundle format may have changed.");
+                }
+                results[t] = found;
+            }
+            return results;
+        }
+
+        public static long FindHashOffset(string exePath, string asarName)
+        {
+            return FindHashOffsets(exePath, new string[] { asarName })[0];
+        }
+
+        public static bool VerifyCachedOffset(string exePath, long hashOffset, string asarName)
+        {
+            if (hashOffset < CommonTail.Length) return false;
+            byte[][] prefixes = BuildCandidatePrefixes(asarName);
+            int maxPrefix = 0;
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                if (prefixes[i].Length > maxPrefix) maxPrefix = prefixes[i].Length;
+            }
+            int lookback = maxPrefix + CommonTail.Length;
+            long start = hashOffset - lookback;
+            if (start < 0)
+            {
+                lookback = (int)hashOffset;
+                start = 0;
+            }
+
+            using (FileStream fs = File.Open(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                if (hashOffset + 64 > fs.Length) return false;
+                byte[] buf = new byte[lookback + 64];
+                fs.Seek(start, SeekOrigin.Begin);
+                int read = 0;
+                while (read < buf.Length)
+                {
+                    int n = fs.Read(buf, read, buf.Length - read);
+                    if (n <= 0) return false;
+                    read += n;
+                }
+                if (!IsHex64(buf, lookback)) return false;
+                int tailStart = lookback - CommonTail.Length;
+                if (tailStart < 0) return false;
+                for (int i = 0; i < CommonTail.Length; i++)
+                {
+                    if (buf[tailStart + i] != CommonTail[i]) return false;
+                }
+                for (int c = 0; c < prefixes.Length; c++)
+                {
+                    if (MatchBackward(buf, tailStart, prefixes[c])) return true;
+                }
+                return false;
+            }
+        }
+    }
+
+    public sealed class JsonObject
+    {
+        public readonly List<string> Keys;
+        public readonly List<object> Values;
+        private readonly Dictionary<string, int> _index;
+
+        public JsonObject(int capacity)
+        {
+            Keys = new List<string>(capacity);
+            Values = new List<object>(capacity);
+            _index = new Dictionary<string, int>(capacity, StringComparer.Ordinal);
+        }
+
+        public JsonObject() : this(4) { }
+
+        public int Count { get { return Keys.Count; } }
+
+        public bool ContainsKey(string key) { return _index.ContainsKey(key); }
+
+        public bool TryGet(string key, out object value)
+        {
+            int idx;
+            if (_index.TryGetValue(key, out idx))
+            {
+                value = Values[idx];
+                return true;
+            }
+            value = null;
+            return false;
+        }
+
+        public object GetOrNull(string key)
+        {
+            int idx;
+            return _index.TryGetValue(key, out idx) ? Values[idx] : null;
+        }
+
+        public void Set(string key, object value)
+        {
+            int idx;
+            if (_index.TryGetValue(key, out idx))
+            {
+                Values[idx] = value;
+            }
+            else
+            {
+                _index[key] = Keys.Count;
+                Keys.Add(key);
+                Values.Add(value);
+            }
+        }
+    }
+
+    public static class FastJson
+    {
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+
+        private sealed class Parser
+        {
+            private readonly string _s;
+            private readonly int _len;
+            private int _pos;
+
+            public Parser(string s)
+            {
+                _s = s;
+                _len = s.Length;
+                _pos = 0;
+                if (_len > 0 && _s[0] == '\uFEFF') _pos = 1;
+            }
+
+            public object ParseRoot()
+            {
+                SkipWs();
+                object val = ParseValue();
+                SkipWs();
+                if (_pos != _len) throw new FormatException("JSON 末尾存在多余字符，位置 " + _pos);
+                return val;
+            }
+
+            private void SkipWs()
+            {
+                while (_pos < _len)
+                {
+                    char c = _s[_pos];
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') _pos++;
+                    else break;
+                }
+            }
+
+            private object ParseValue()
+            {
+                if (_pos >= _len) throw new FormatException("JSON 意外结束");
+                char c = _s[_pos];
+                if (c == '{') return ParseObject();
+                if (c == '[') return ParseArray();
+                if (c == '"') return ParseString();
+                if (c == 't')
+                {
+                    ExpectLiteral("true");
+                    return true;
+                }
+                if (c == 'f')
+                {
+                    ExpectLiteral("false");
+                    return false;
+                }
+                if (c == 'n')
+                {
+                    ExpectLiteral("null");
+                    return null;
+                }
+                if (c == '-' || (c >= '0' && c <= '9')) return ParseNumber();
+                throw new FormatException("JSON 非法字符 '" + c + "'，位置 " + _pos);
+            }
+
+            private void ExpectLiteral(string lit)
+            {
+                if (_pos + lit.Length > _len) throw new FormatException("JSON 字面量截断，位置 " + _pos);
+                for (int i = 0; i < lit.Length; i++)
+                {
+                    if (_s[_pos + i] != lit[i]) throw new FormatException("JSON 非法字面量，位置 " + _pos);
+                }
+                _pos += lit.Length;
+            }
+
+            private JsonObject ParseObject()
+            {
+                _pos++; // 跳过 '{'
+                SkipWs();
+                JsonObject obj = new JsonObject();
+                if (_pos < _len && _s[_pos] == '}')
+                {
+                    _pos++;
+                    return obj;
+                }
+                while (true)
+                {
+                    SkipWs();
+                    if (_pos >= _len || _s[_pos] != '"') throw new FormatException("JSON 对象键缺少双引号，位置 " + _pos);
+                    string key = ParseString();
+                    SkipWs();
+                    if (_pos >= _len || _s[_pos] != ':') throw new FormatException("JSON 对象缺少冒号，位置 " + _pos);
+                    _pos++;
+                    SkipWs();
+                    object val = ParseValue();
+                    obj.Set(key, val);
+                    SkipWs();
+                    if (_pos >= _len) throw new FormatException("JSON 对象未闭合");
+                    char ch = _s[_pos++];
+                    if (ch == '}') return obj;
+                    if (ch != ',') throw new FormatException("JSON 对象缺少逗号或闭合括号，位置 " + (_pos - 1));
+                }
+            }
+
+            private List<object> ParseArray()
+            {
+                _pos++; // 跳过 '['
+                SkipWs();
+                List<object> list = new List<object>();
+                if (_pos < _len && _s[_pos] == ']')
+                {
+                    _pos++;
+                    return list;
+                }
+                while (true)
+                {
+                    SkipWs();
+                    list.Add(ParseValue());
+                    SkipWs();
+                    if (_pos >= _len) throw new FormatException("JSON 数组未闭合");
+                    char ch = _s[_pos++];
+                    if (ch == ']') return list;
+                    if (ch != ',') throw new FormatException("JSON 数组缺少逗号或闭合括号，位置 " + (_pos - 1));
+                }
+            }
+
+            private string ParseString()
+            {
+                _pos++; // 跳过起始 '"'
+                int start = _pos;
+                while (_pos < _len)
+                {
+                    char c = _s[_pos];
+                    if (c == '"')
+                    {
+                        string fast = _s.Substring(start, _pos - start);
+                        _pos++;
+                        return fast;
+                    }
+                    if (c == '\\') break;
+                    if (c < 0x20) throw new FormatException("JSON 字符串包含未转义控制字符，位置 " + _pos);
+                    _pos++;
+                }
+                if (_pos >= _len) throw new FormatException("JSON 字符串未闭合");
+
+                StringBuilder sb = new StringBuilder(_pos - start + 32);
+                if (_pos > start) sb.Append(_s, start, _pos - start);
+                while (_pos < _len)
+                {
+                    char c = _s[_pos++];
+                    if (c == '"') return sb.ToString();
+                    if (c == '\\')
+                    {
+                        if (_pos >= _len) throw new FormatException("JSON 转义序列截断");
+                        char esc = _s[_pos++];
+                        switch (esc)
+                        {
+                            case '"': sb.Append('"'); break;
+                            case '\\': sb.Append('\\'); break;
+                            case '/': sb.Append('/'); break;
+                            case 'b': sb.Append('\b'); break;
+                            case 'f': sb.Append('\f'); break;
+                            case 'n': sb.Append('\n'); break;
+                            case 'r': sb.Append('\r'); break;
+                            case 't': sb.Append('\t'); break;
+                            case 'u':
+                                if (_pos + 4 > _len) throw new FormatException("JSON Unicode 转义截断");
+                                int code = ParseHex4(_s, _pos);
+                                _pos += 4;
+                                sb.Append((char)code);
+                                break;
+                            default:
+                                throw new FormatException("JSON 非法转义符 \\" + esc);
+                        }
+                    }
+                    else
+                    {
+                        if (c < 0x20) throw new FormatException("JSON 字符串包含未转义控制字符，位置 " + (_pos - 1));
+                        sb.Append(c);
+                    }
+                }
+                throw new FormatException("JSON 字符串未闭合");
+            }
+
+            private static int ParseHex4(string s, int offset)
+            {
+                int v = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    char c = s[offset + i];
+                    int d;
+                    if (c >= '0' && c <= '9') d = c - '0';
+                    else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+                    else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+                    else throw new FormatException("JSON 非法十六进制转义字符 '" + c + "'");
+                    v = (v << 4) | d;
+                }
+                return v;
+            }
+
+            private object ParseNumber()
+            {
+                int start = _pos;
+                bool isFloat = false;
+                if (_s[_pos] == '-') _pos++;
+                if (_pos >= _len || _s[_pos] < '0' || _s[_pos] > '9')
+                    throw new FormatException("JSON 非法数字，位置 " + start);
+                if (_s[_pos] == '0') _pos++;
+                else
+                {
+                    while (_pos < _len && _s[_pos] >= '0' && _s[_pos] <= '9') _pos++;
+                }
+                if (_pos < _len && _s[_pos] == '.')
+                {
+                    isFloat = true;
+                    _pos++;
+                    if (_pos >= _len || _s[_pos] < '0' || _s[_pos] > '9')
+                        throw new FormatException("JSON 小数部分缺失，位置 " + _pos);
+                    while (_pos < _len && _s[_pos] >= '0' && _s[_pos] <= '9') _pos++;
+                }
+                if (_pos < _len && (_s[_pos] == 'e' || _s[_pos] == 'E'))
+                {
+                    isFloat = true;
+                    _pos++;
+                    if (_pos < _len && (_s[_pos] == '+' || _s[_pos] == '-')) _pos++;
+                    if (_pos >= _len || _s[_pos] < '0' || _s[_pos] > '9')
+                        throw new FormatException("JSON 指数部分缺失，位置 " + _pos);
+                    while (_pos < _len && _s[_pos] >= '0' && _s[_pos] <= '9') _pos++;
+                }
+                string numStr = _s.Substring(start, _pos - start);
+                if (!isFloat)
+                {
+                    long iv;
+                    if (long.TryParse(numStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) return iv;
+                }
+                return double.Parse(numStr, NumberStyles.Float, CultureInfo.InvariantCulture);
+            }
+        }
+
+        public static object Parse(string json)
+        {
+            if (json == null) throw new FormatException("JSON 内容为空");
+            return new Parser(json).ParseRoot();
+        }
+
+        public static string Serialize(object value, int initialCapacity)
+        {
+            StringBuilder sb = new StringBuilder(initialCapacity);
+            WriteValue(sb, value);
+            return sb.ToString();
+        }
+
+        public static string Serialize(object value)
+        {
+            return Serialize(value, 256);
+        }
+
+        public static byte[] SerializeToUtf8Bytes(object value, int initialCapacity)
+        {
+            return Utf8NoBom.GetBytes(Serialize(value, initialCapacity));
+        }
+
+        public static void WriteString(StringBuilder sb, string s)
+        {
+            sb.Append('"');
+            int start = 0;
+            int len = s.Length;
+            for (int i = 0; i < len; i++)
+            {
+                char c = s[i];
+                if (c == '"' || c == '\\' || c < 0x20)
+                {
+                    if (i > start) sb.Append(s, start, i - start);
+                    switch (c)
+                    {
+                        case '"': sb.Append("\\\""); break;
+                        case '\\': sb.Append("\\\\"); break;
+                        case '\b': sb.Append("\\b"); break;
+                        case '\f': sb.Append("\\f"); break;
+                        case '\n': sb.Append("\\n"); break;
+                        case '\r': sb.Append("\\r"); break;
+                        case '\t': sb.Append("\\t"); break;
+                        default:
+                            sb.Append("\\u");
+                            sb.Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                            break;
+                    }
+                    start = i + 1;
+                }
+            }
+            if (len > start) sb.Append(s, start, len - start);
+            sb.Append('"');
+        }
+
+        public static void WriteValue(StringBuilder sb, object value)
+        {
+            if (value == null)
+            {
+                sb.Append("null");
+                return;
+            }
+            string s = value as string;
+            if (s != null)
+            {
+                WriteString(sb, s);
+                return;
+            }
+            JsonObject obj = value as JsonObject;
+            if (obj != null)
+            {
+                sb.Append('{');
+                int count = obj.Keys.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    WriteString(sb, obj.Keys[i]);
+                    sb.Append(':');
+                    WriteValue(sb, obj.Values[i]);
+                }
+                sb.Append('}');
+                return;
+            }
+            List<object> list = value as List<object>;
+            if (list != null)
+            {
+                sb.Append('[');
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    WriteValue(sb, list[i]);
+                }
+                sb.Append(']');
+                return;
+            }
+            if (value is bool)
+            {
+                sb.Append(((bool)value) ? "true" : "false");
+                return;
+            }
+            if (value is long)
+            {
+                sb.Append(((long)value).ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            if (value is int)
+            {
+                sb.Append(((int)value).ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            if (value is double)
+            {
+                sb.Append(((double)value).ToString("R", CultureInfo.InvariantCulture));
+                return;
+            }
+            WriteString(sb, Convert.ToString(value, CultureInfo.InvariantCulture));
+        }
+    }
+
+    public sealed class LocaleMergeResult
+    {
+        public int Changed;
+        public string Json;
+    }
+
+    public static class LocaleMerger
+    {
+        public static LocaleMergeResult Merge(string targetJson, string overrideJson)
+        {
+            JsonObject target = FastJson.Parse(targetJson) as JsonObject;
+            if (target == null) throw new FormatException("目标词库不是 JSON 对象");
+            JsonObject over = FastJson.Parse(overrideJson) as JsonObject;
+            if (over == null) throw new FormatException("覆盖词库不是 JSON 对象");
+
+            int changed = 0;
+            int overCount = over.Keys.Count;
+            for (int i = 0; i < overCount; i++)
+            {
+                string valStr = over.Values[i] as string;
+                if (valStr == null) continue;
+                string key = over.Keys[i];
+                object existing;
+                if (target.TryGet(key, out existing))
+                {
+                    string existingStr = existing == null
+                        ? ""
+                        : ((existing as string) ?? Convert.ToString(existing, CultureInfo.InvariantCulture));
+                    if (!string.Equals(existingStr, valStr, StringComparison.OrdinalIgnoreCase))
+                    {
+                        target.Set(key, valStr);
+                        changed++;
+                    }
+                }
+                else
+                {
+                    target.Set(key, valStr);
+                    changed++;
+                }
+            }
+
+            return new LocaleMergeResult
+            {
+                Changed = changed,
+                Json = FastJson.Serialize(target, Math.Max(256, targetJson.Length + 4096))
+            };
+        }
+    }
+
+    public static class AhoCorasickPatcher
+    {
+        private static readonly HashSet<string> StructuralLiterals = new HashSet<string>(
+            new string[]
+            {
+                "\"Search\"", "Search",
+                "\"Add\"", "Add",
+                "\"Copy\"", "Copy",
+                "\"Check\"", "Check",
+                "\"Tasks\"", "Tasks",
+                "\"Settings\"", "Settings",
+                "\"Command\"", "Command",
+                "\"Cancel\"", "Cancel",
+                "\"Sort\"", "Sort",
+                "\"Voice\"", "Voice",
+                "\"Default\"", "Default",
+                "\"Arguments\"", "Arguments",
+                "\"Normal\"", "Normal",
+                "\"All\"", "All",
+                "\"Application\"", "Application",
+                "\"Medium\"", "Medium",
+                "\"Motion\"", "Motion",
+                "\"Thinking\"", "Thinking",
+                "\"Verbose\"", "Verbose"
+            },
+            StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Regex StructuralContextRe = new Regex(
+            "(?<![A-Za-z0-9_$-])(?:as|component|displayName|glyph|[\\w$-]*[Ii]con(?:Name)?|name|role|type)\\s*[:=]\\s*(?:(?:(?:(?:[^?:\\\"'`,;{}]|\\\"[^\\\"]{0,60}\\\"|'[^']{0,60}'|`[^`]{0,60}`){1,120}?)\\?\\??\\s*(?:\\\"[^\\\"]{0,80}\\\"|'[^']{0,80}'|`[^`]{0,80}`)\\s*:\\s*)*)(?:(?:(?:[^?:\\\"'`,;{}]|\\\"[^\\\"]{0,60}\\\"|'[^']{0,60}'|`[^`]{0,60}`){1,120}?)(?:\\?\\??)?\\s*)?(?:=\\s*)?$",
+            RegexOptions.Compiled);
+
+        private static readonly Regex StructuralAliasContextRe = new Regex(
+            "(?<![A-Za-z0-9_$-])[\\w$-]*[Ii]con(?:Name)?\\s*:\\s*(?<alias>[A-Za-z0-9_$]+)\\b.*?(?:=\\s*\\k<alias>\\s*===\\s*void 0\\s*\\?\\s*|=\\s*\\k<alias>\\s*!==\\s*void 0\\s*\\?\\s*\\k<alias>\\s*:\\s*|(?<![A-Za-z0-9_$-])\\k<alias>\\s*\\?\\?\\s*)$",
+            RegexOptions.Compiled);
+
+        public static bool IsLowerIdentifier(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            char c0 = s[0];
+            if (c0 < 'a' || c0 > 'z') return false;
+            for (int i = 1; i < s.Length; i++)
+            {
+                char c = s[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        public static bool IsStructuralJsReplacement(string source)
+        {
+            return IsLowerIdentifier(source) || StructuralLiterals.Contains(source);
+        }
+
+        public static bool IsPlainUiTextReplacement(string source)
+        {
+            if (source.IndexOf('\n') >= 0) return false;
+            if (source.IndexOf('"') >= 0) return false;
+            if (source.IndexOf('\\') >= 0) return false;
+            if (source.IndexOf('=') >= 0) return false;
+            if (source.IndexOf(';') >= 0) return false;
+            if (source.IndexOf("=>", StringComparison.Ordinal) >= 0) return false;
+            return true;
+        }
+
+        public static bool IsStructuralJsLiteralContext(string text, int literalStart)
+        {
+            int prefixStart = literalStart > 160 ? (literalStart - 160) : 0;
+            string prefix = text.Substring(prefixStart, literalStart - prefixStart);
+            if (StructuralAliasContextRe.IsMatch(prefix))
+            {
+                return true;
+            }
+            string shortPrefix = prefix.Length > 96 ? prefix.Substring(prefix.Length - 96) : prefix;
+            return StructuralContextRe.IsMatch(shortPrefix);
+        }
+
+        private sealed class BuildNode
+        {
+            public Dictionary<char, int> Children;
+            public List<int> Outputs;
+        }
+
+        internal struct EditSpan
+        {
+            public int Start;
+            public int End;
+            public EditSpan(int s, int e) { Start = s; End = e; }
+        }
+
+        internal sealed class MinHeap
+        {
+            private int[] _data = new int[64];
+            public int Count;
+
+            public void Clear() { Count = 0; }
+
+            public void Push(int val)
+            {
+                if (Count == _data.Length)
+                {
+                    int[] next = new int[_data.Length * 2];
+                    Buffer.BlockCopy(_data, 0, next, 0, _data.Length * 4);
+                    _data = next;
+                }
+                int i = Count++;
+                while (i > 0)
+                {
+                    int parent = (i - 1) >> 1;
+                    if (_data[parent] <= val) break;
+                    _data[i] = _data[parent];
+                    i = parent;
+                }
+                _data[i] = val;
+            }
+
+            public int Pop()
+            {
+                int top = _data[0];
+                int last = _data[--Count];
+                if (Count > 0)
+                {
+                    int i = 0;
+                    int half = Count >> 1;
+                    while (i < half)
+                    {
+                        int left = (i << 1) + 1;
+                        int right = left + 1;
+                        int smallest = (right < Count && _data[right] < _data[left]) ? right : left;
+                        if (last <= _data[smallest]) break;
+                        _data[i] = _data[smallest];
+                        i = smallest;
+                    }
+                    _data[i] = last;
+                }
+                return top;
+            }
+        }
+
+        public sealed class ThreadWorkspace
+        {
+            internal readonly int[] SeenEpoch;
+            internal int Epoch;
+            internal readonly MinHeap Heap = new MinHeap();
+            internal readonly List<EditSpan> Edits = new List<EditSpan>(32);
+
+            internal ThreadWorkspace(int ruleCount)
+            {
+                SeenEpoch = new int[ruleCount];
+                Epoch = 0;
+            }
+        }
+
+        public sealed class RuleSet
+        {
+            public readonly string[] Sources;
+            public readonly string[] Targets;
+            public readonly bool[] IsPlain;
+            public readonly int MaxSourceLen;
+            public readonly int RuleCount;
+
+            private readonly int _stateCount;
+            private readonly int _denseLimit;
+            private readonly int[] _denseNext;
+            private readonly int[] _fail;
+            private readonly int[] _dictSuffix;
+            private readonly int[] _outEntry;
+            private readonly int[] _directOutStart;
+            private readonly int[] _directOutCount;
+            private readonly int[] _directOutRules;
+            private readonly int[] _edgeStart;
+            private readonly int[] _edgeEnd;
+            private readonly char[] _edgeChars;
+            private readonly int[] _edgeTargets;
+            private readonly Dictionary<char, int> _rootNonAscii;
+
+            internal RuleSet(string[] sources, string[] targets, bool[] isPlain)
+            {
+                Sources = sources;
+                Targets = targets;
+                IsPlain = isPlain;
+                RuleCount = sources.Length;
+
+                int maxLen = 0;
+                List<BuildNode> trie = new List<BuildNode>(65536);
+                trie.Add(new BuildNode());
+
+                for (int r = 0; r < sources.Length; r++)
+                {
+                    string pat = sources[r];
+                    if (string.IsNullOrEmpty(pat)) continue;
+                    if (pat.Length > maxLen) maxLen = pat.Length;
+                    int cur = 0;
+                    for (int k = 0; k < pat.Length; k++)
+                    {
+                        char ch = pat[k];
+                        BuildNode node = trie[cur];
+                        if (node.Children == null) node.Children = new Dictionary<char, int>(2);
+                        int next;
+                        if (!node.Children.TryGetValue(ch, out next))
+                        {
+                            next = trie.Count;
+                            trie.Add(new BuildNode());
+                            node.Children[ch] = next;
+                        }
+                        cur = next;
+                    }
+                    BuildNode endNode = trie[cur];
+                    if (endNode.Outputs == null) endNode.Outputs = new List<int>(1);
+                    endNode.Outputs.Add(r);
+                }
+                MaxSourceLen = maxLen;
+
+                // BFS 顺序重排节点编号：保证浅层高频状态集中在前段，且对所有 s > 0 必有 fail[s] < s。
+                int n = trie.Count;
+                _stateCount = n;
+                int[] oldToNew = new int[n];
+                int[] newToOld = new int[n];
+                for (int i = 0; i < n; i++) oldToNew[i] = -1;
+                oldToNew[0] = 0;
+                newToOld[0] = 0;
+                int qHead = 0;
+                int qTail = 1;
+                int totalEdges = 0;
+                int totalOutputs = 0;
+
+                while (qHead < qTail)
+                {
+                    int oldId = newToOld[qHead++];
+                    BuildNode bn = trie[oldId];
+                    if (bn.Outputs != null) totalOutputs += bn.Outputs.Count;
+                    if (bn.Children != null)
+                    {
+                        totalEdges += bn.Children.Count;
+                        foreach (KeyValuePair<char, int> kv in bn.Children)
+                        {
+                            int childOld = kv.Value;
+                            if (oldToNew[childOld] < 0)
+                            {
+                                oldToNew[childOld] = qTail;
+                                newToOld[qTail] = childOld;
+                                qTail++;
+                            }
+                        }
+                    }
+                }
+
+                _edgeStart = new int[n];
+                _edgeEnd = new int[n];
+                _edgeChars = new char[totalEdges];
+                _edgeTargets = new int[totalEdges];
+                _directOutStart = new int[n];
+                _directOutCount = new int[n];
+                _directOutRules = new int[totalOutputs];
+                _rootNonAscii = new Dictionary<char, int>();
+
+                int ePos = 0;
+                int oPos = 0;
+                for (int s = 0; s < n; s++)
+                {
+                    BuildNode bn = trie[newToOld[s]];
+                    _edgeStart[s] = ePos;
+                    if (bn.Children != null && bn.Children.Count > 0)
+                    {
+                        int cCount = bn.Children.Count;
+                        int start = ePos;
+                        foreach (KeyValuePair<char, int> kv in bn.Children)
+                        {
+                            _edgeChars[ePos] = kv.Key;
+                            _edgeTargets[ePos] = oldToNew[kv.Value];
+                            if (s == 0 && kv.Key >= 128) _rootNonAscii[kv.Key] = oldToNew[kv.Value];
+                            ePos++;
+                        }
+                        if (cCount > 1)
+                        {
+                            Array.Sort(_edgeChars, _edgeTargets, start, cCount);
+                        }
+                    }
+                    _edgeEnd[s] = ePos;
+
+                    _directOutStart[s] = oPos;
+                    if (bn.Outputs != null && bn.Outputs.Count > 0)
+                    {
+                        _directOutCount[s] = bn.Outputs.Count;
+                        for (int k = 0; k < bn.Outputs.Count; k++)
+                        {
+                            _directOutRules[oPos++] = bn.Outputs[k];
+                        }
+                    }
+                }
+
+                // 释放临时构建 Trie 供 GC 回收
+                trie = null;
+                oldToNew = null;
+                newToOld = null;
+
+                _denseLimit = n < 2048 ? n : 2048;
+                _denseNext = new int[_denseLimit * 128];
+                _fail = new int[n];
+                _dictSuffix = new int[n];
+                _outEntry = new int[n];
+                for (int i = 0; i < n; i++)
+                {
+                    _dictSuffix[i] = -1;
+                    _outEntry[i] = -1;
+                }
+
+                // 根节点直接 ASCII 边
+                for (int e = _edgeStart[0]; e < _edgeEnd[0]; e++)
+                {
+                    char ch = _edgeChars[e];
+                    if (ch < 128) _denseNext[ch] = _edgeTargets[e];
+                }
+                if (_directOutCount[0] > 0) _outEntry[0] = 0;
+
+                // 按 BFS 序递推构建 fail / dictSuffix / outEntry 及浅层全量 DFA 转移表
+                for (int s = 0; s < n; s++)
+                {
+                    if (s > 0 && s < _denseLimit)
+                    {
+                        int f = _fail[s];
+                        Buffer.BlockCopy(_denseNext, f * 128 * 4, _denseNext, s * 128 * 4, 128 * 4);
+                        int es = _edgeStart[s];
+                        int ee = _edgeEnd[s];
+                        int rowBase = s << 7;
+                        for (int e = es; e < ee; e++)
+                        {
+                            char ch = _edgeChars[e];
+                            if (ch < 128) _denseNext[rowBase | ch] = _edgeTargets[e];
+                            else break; // 边已按 char 升序排列
+                        }
+                    }
+
+                    int start = _edgeStart[s];
+                    int end = _edgeEnd[s];
+                    for (int e = start; e < end; e++)
+                    {
+                        char ch = _edgeChars[e];
+                        int v = _edgeTargets[e];
+                        int fv;
+                        if (s == 0)
+                        {
+                            fv = 0;
+                        }
+                        else
+                        {
+                            int f = _fail[s];
+                            if (f < _denseLimit && ch < 128)
+                            {
+                                fv = _denseNext[(f << 7) | ch];
+                            }
+                            else
+                            {
+                                fv = StepSlowBuild(f, ch);
+                            }
+                        }
+                        _fail[v] = fv;
+                        int ds = _directOutCount[fv] > 0 ? fv : _dictSuffix[fv];
+                        _dictSuffix[v] = ds;
+                        _outEntry[v] = _directOutCount[v] > 0 ? v : ds;
+                    }
+                }
+            }
+
+            private bool TryGetEdge(int state, char ch, out int target)
+            {
+                int lo = _edgeStart[state];
+                int hi = _edgeEnd[state] - 1;
+                if (hi - lo < 8)
+                {
+                    for (int i = lo; i <= hi; i++)
+                    {
+                        char ec = _edgeChars[i];
+                        if (ec == ch) { target = _edgeTargets[i]; return true; }
+                        if (ec > ch) break;
+                    }
+                    target = 0;
+                    return false;
+                }
+                while (lo <= hi)
+                {
+                    int mid = (lo + hi) >> 1;
+                    char ec = _edgeChars[mid];
+                    if (ec == ch) { target = _edgeTargets[mid]; return true; }
+                    if (ec < ch) lo = mid + 1;
+                    else hi = mid - 1;
+                }
+                target = 0;
+                return false;
+            }
+
+            private int StepSlowBuild(int state, char ch)
+            {
+                while (state != 0)
+                {
+                    if (state < _denseLimit && ch < 128)
+                    {
+                        return _denseNext[(state << 7) | ch];
+                    }
+                    int next;
+                    if (TryGetEdge(state, ch, out next)) return next;
+                    state = _fail[state];
+                }
+                if (ch < 128) return _denseNext[ch];
+                int rootNext;
+                return _rootNonAscii.TryGetValue(ch, out rootNext) ? rootNext : 0;
+            }
+
+            private int StepSlow(int state, char ch)
+            {
+                while (state != 0)
+                {
+                    if (state < _denseLimit && ch < 128)
+                    {
+                        return _denseNext[(state << 7) | ch];
+                    }
+                    int next;
+                    if (TryGetEdge(state, ch, out next)) return next;
+                    state = _fail[state];
+                }
+                if (ch < 128) return _denseNext[ch];
+                int rootNext;
+                return _rootNonAscii.TryGetValue(ch, out rootNext) ? rootNext : 0;
+            }
+
+            private void CollectOutputs(int outState, int minRuleExclusive, int[] seenEpoch, int epoch, MinHeap heap)
+            {
+                int o = outState;
+                while (o >= 0)
+                {
+                    int start = _directOutStart[o];
+                    int end = start + _directOutCount[o];
+                    for (int k = start; k < end; k++)
+                    {
+                        int r = _directOutRules[k];
+                        if (r > minRuleExclusive && seenEpoch[r] != epoch)
+                        {
+                            seenEpoch[r] = epoch;
+                            heap.Push(r);
+                        }
+                    }
+                    o = _dictSuffix[o];
+                }
+            }
+
+            internal void ScanRange(string text, int start, int end, int minRuleExclusive, int[] seenEpoch, int epoch, MinHeap heap)
+            {
+                int state = 0;
+                int denseLimit = _denseLimit;
+                int[] denseNext = _denseNext;
+                int[] outEntry = _outEntry;
+                for (int i = start; i < end; i++)
+                {
+                    char c = text[i];
+                    if (state < denseLimit && c < 128)
+                    {
+                        state = denseNext[(state << 7) | c];
+                    }
+                    else
+                    {
+                        state = StepSlow(state, c);
+                    }
+                    int o = outEntry[state];
+                    if (o >= 0)
+                    {
+                        CollectOutputs(o, minRuleExclusive, seenEpoch, epoch, heap);
+                    }
+                }
+            }
+
+            public ThreadWorkspace CreateWorkspace()
+            {
+                return new ThreadWorkspace(RuleCount);
+            }
+
+            public string PatchText(string text, ThreadWorkspace ws, out int totalCount)
+            {
+                totalCount = 0;
+                if (string.IsNullOrEmpty(text) || RuleCount == 0) return text;
+
+                int epoch = ++ws.Epoch;
+                if (epoch == int.MaxValue)
+                {
+                    Array.Clear(ws.SeenEpoch, 0, ws.SeenEpoch.Length);
+                    ws.Epoch = 1;
+                    epoch = 1;
+                }
+                MinHeap heap = ws.Heap;
+                heap.Clear();
+                int[] seenEpoch = ws.SeenEpoch;
+
+                ScanRange(text, 0, text.Length, -1, seenEpoch, epoch, heap);
+                if (heap.Count == 0) return text;
+
+                string patched = text;
+                int count = 0;
+                List<EditSpan> edits = ws.Edits;
+                int maxSourceLen = MaxSourceLen;
+
+                while (heap.Count > 0)
+                {
+                    int r = heap.Pop();
+                    string source = Sources[r];
+                    string target = Targets[r];
+                    edits.Clear();
+
+                    if (IsPlain[r])
+                    {
+                        string current = patched;
+                        int srcLen = source.Length;
+                        int curLen = current.Length;
+                        int searchFrom = 0;
+                        int lastCopy = 0;
+                        StringBuilder sb = null;
+                        int localCount = 0;
+
+                        while (searchFrom <= curLen - srcLen)
+                        {
+                            int idx = current.IndexOf(source, searchFrom, StringComparison.Ordinal);
+                            if (idx < 0) break;
+                            if (idx > 0 && idx + srcLen < curLen)
+                            {
+                                char leftQ = current[idx - 1];
+                                if ((leftQ == '"' || leftQ == '\'' || leftQ == '`') && current[idx + srcLen] == leftQ)
+                                {
+                                    if (!IsStructuralJsLiteralContext(current, idx - 1))
+                                    {
+                                        if (sb == null) sb = new StringBuilder(curLen + 64);
+                                        sb.Append(current, lastCopy, (idx - 1) - lastCopy);
+                                        int newStart = sb.Length;
+                                        sb.Append(leftQ).Append(target).Append(leftQ);
+                                        int newEnd = sb.Length;
+                                        edits.Add(new EditSpan(newStart, newEnd));
+                                        lastCopy = idx + srcLen + 1;
+                                        localCount++;
+                                    }
+                                    // 无论是否被结构上下文跳过，配对引号字面量已被整段消费，游标推进至右引号之后。
+                                    searchFrom = idx + srcLen + 2;
+                                    continue;
+                                }
+                            }
+                            searchFrom = idx + 1;
+                        }
+
+                        if (localCount > 0)
+                        {
+                            sb.Append(current, lastCopy, curLen - lastCopy);
+                            patched = sb.ToString();
+                            count += localCount;
+                        }
+                    }
+                    else
+                    {
+                        int srcLen = source.Length;
+                        int idx = patched.IndexOf(source, 0, StringComparison.Ordinal);
+                        if (idx >= 0)
+                        {
+                            StringBuilder sb = new StringBuilder(patched.Length + 64);
+                            int lastCopy = 0;
+                            int localCount = 0;
+                            while (idx >= 0)
+                            {
+                                sb.Append(patched, lastCopy, idx - lastCopy);
+                                int newStart = sb.Length;
+                                sb.Append(target);
+                                int newEnd = sb.Length;
+                                edits.Add(new EditSpan(newStart, newEnd));
+                                localCount++;
+                                lastCopy = idx + srcLen;
+                                idx = patched.IndexOf(source, lastCopy, StringComparison.Ordinal);
+                            }
+                            sb.Append(patched, lastCopy, patched.Length - lastCopy);
+                            patched = sb.ToString();
+                            count += localCount;
+                        }
+                    }
+
+                    // 局部修改窗口增量重扫闭包：保证未来任意前向级联规则 j > r 均被捕获，数学 100% 零漂移。
+                    if (edits.Count > 0 && maxSourceLen > 0)
+                    {
+                        int pad = maxSourceLen - 1;
+                        int pLen = patched.Length;
+                        int winStart = Math.Max(0, edits[0].Start - pad);
+                        int winEnd = Math.Min(pLen, edits[0].End + pad);
+                        for (int e = 1; e < edits.Count; e++)
+                        {
+                            int ns = Math.Max(0, edits[e].Start - pad);
+                            int ne = Math.Min(pLen, edits[e].End + pad);
+                            if (ns <= winEnd)
+                            {
+                                if (ne > winEnd) winEnd = ne;
+                            }
+                            else
+                            {
+                                ScanRange(patched, winStart, winEnd, r, seenEpoch, epoch, heap);
+                                winStart = ns;
+                                winEnd = ne;
+                            }
+                        }
+                        ScanRange(patched, winStart, winEnd, r, seenEpoch, epoch, heap);
+                    }
+                }
+
+                if (count > 0 && !string.Equals(patched, text, StringComparison.OrdinalIgnoreCase))
+                {
+                    totalCount = count;
+                    return patched;
+                }
+                return text;
+            }
+        }
+
+        private struct IndexedPair
+        {
+            public string Source;
+            public string Target;
+            public int Index;
+        }
+
+        public static string[][] LoadSortedPairsFromJsonFile(string jsonPath)
+        {
+            string raw = File.ReadAllText(jsonPath, Encoding.UTF8);
+            List<object> items = FastJson.Parse(raw) as List<object>;
+            if (items == null) throw new FormatException("无效的前端硬编码替换项: " + jsonPath);
+
+            IndexedPair[] indexed = new IndexedPair[items.Count];
+            for (int i = 0; i < items.Count; i++)
+            {
+                List<object> pair = items[i] as List<object>;
+                if (pair == null || pair.Count != 2)
+                {
+                    throw new FormatException("无效的前端硬编码替换项: " + jsonPath);
+                }
+                indexed[i] = new IndexedPair
+                {
+                    Source = pair[0] == null ? "" : Convert.ToString(pair[0], CultureInfo.InvariantCulture),
+                    Target = pair[1] == null ? "" : Convert.ToString(pair[1], CultureInfo.InvariantCulture),
+                    Index = i
+                };
+            }
+
+            Array.Sort(indexed, delegate(IndexedPair a, IndexedPair b)
+            {
+                int cmp = b.Source.Length.CompareTo(a.Source.Length);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
+
+            string[][] result = new string[indexed.Length][];
+            for (int i = 0; i < indexed.Length; i++)
+            {
+                result[i] = new string[] { indexed[i].Source, indexed[i].Target };
+            }
+            return result;
+        }
+
+        public static RuleSet BuildRuleSetFromPairs(string[][] pairs)
+        {
+            List<string> sources = new List<string>(pairs.Length);
+            List<string> targets = new List<string>(pairs.Length);
+            List<bool> isPlain = new List<bool>(pairs.Length);
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                string src = pairs[i][0];
+                string dst = pairs[i][1];
+                if (IsStructuralJsReplacement(src)) continue;
+                sources.Add(src);
+                targets.Add(dst);
+                isPlain.Add(IsPlainUiTextReplacement(src));
+            }
+            return new RuleSet(sources.ToArray(), targets.ToArray(), isPlain.ToArray());
+        }
+
+        public static RuleSet BuildRuleSetFromJsonFile(string jsonPath)
+        {
+            return BuildRuleSetFromPairs(LoadSortedPairsFromJsonFile(jsonPath));
+        }
+
+        public static int[] PatchFiles(string[] filePaths, RuleSet ruleSet, int maxWorkers, string[] outputContents)
+        {
+            int total = filePaths.Length;
+            int[] counts = new int[total];
+            if (total == 0) return counts;
+
+            Parallel.For(
+                0,
+                total,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxWorkers) },
+                delegate() { return ruleSet.CreateWorkspace(); },
+                delegate(int i, ParallelLoopState loopState, ThreadWorkspace ws)
+                {
+                    string text = File.ReadAllText(filePaths[i], Encoding.UTF8);
+                    int c;
+                    string patched = ruleSet.PatchText(text, ws, out c);
+                    if (c > 0)
+                    {
+                        outputContents[i] = patched;
+                        counts[i] = c;
+                    }
+                    return ws;
+                },
+                delegate(ThreadWorkspace ws) { });
+
+            return counts;
+        }
+    }
+
+    public sealed class IonDistPatchResult
+    {
+        public int TotalJsFiles;
+        public int RegisterChanged;
+        public int RegisterAlready;
+        public int HardcodedFiles;
+        public int HardcodedReplacements;
+        public string SlashStatus;
+        public string SlashFileName;
+        public string SlashWarning;
+        public int DisplayNamesPatched;
+        public int DisplayNamesAlready;
+        public int MergedLocaleEntries;
+        public string MergeWarning;
+        public bool DynamicInstalled;
+        public int ModifiedExistingEntries;
+        public int UpsertedEntries;
+        public int ReusedUnchangedEntries;
+        public long ReusedUnchangedBytes;
+        public int MergedCopySegments;
+        public string NewHeaderHash;
+        public string AssetsRelativeDir;
+    }
+
+    public sealed class DesktopShellPatchPlan
+    {
+        public string AsarPath;
+        public string Lang;
+        public bool Skipped;
+        public string SkipReason;
+        public string SkipError;
+        public bool NeedsWrite;
+        public int MergedCount;
+        public bool AddLocaleEntry;
+        public int ExpectedEntryCount;
+        internal JsonObject Header;
+        internal long OldDataStart;
+        internal long OldPayloadLength;
+        internal byte[] NewEnUsBytes;
+        internal byte[] NewLocaleBytes;
+    }
+
+    public sealed class DesktopShellPatchResult
+    {
+        public int MergedCount;
+        public bool AddedLocale;
+        public string NewHeaderHash;
+    }
+
+    public static class ZeroDiskAsarEngine
+    {
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+        private static readonly Regex IndexJsRegex = new Regex("(^|/)assets/(?:[^/]+/)?index-[^/]+\\.js$", RegexOptions.Compiled);
+        private static readonly Regex SimpleIndexJsNameRegex = new Regex("^index-[^/]+\\.js$", RegexOptions.Compiled);
+        private const string DisplayNamePatchIife = ";(()=>{const e=Intl.DisplayNames&&Intl.DisplayNames.prototype;if(!e||e.__claudeZhLabelPatch)return;const n=e.of;e.of=function(e){const t=String(e);return t===\"zh-CN\"?\"简体中文\":t===\"zh-HK\"?\"繁體中文（香港）\":t===\"zh-TW\"?\"繁體中文（台灣）\":n.call(this,e)},Object.defineProperty(e,\"__claudeZhLabelPatch\",{value:!0})})();";
+
+        private static string ToHex(byte[] hash)
+        {
+            char[] c = new char[hash.Length * 2];
+            const string hex = "0123456789abcdef";
+            for (int i = 0; i < hash.Length; i++)
+            {
+                byte b = hash[i];
+                c[i * 2] = hex[b >> 4];
+                c[i * 2 + 1] = hex[b & 0x0F];
+            }
+            return new string(c);
+        }
+
+        private static int Align4(int value)
+        {
+            return (value + 3) & ~3;
+        }
+
+        private static string Sha256Hex(byte[] bytes)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                return ToHex(sha.ComputeHash(bytes));
+            }
+        }
+
+        public static JsonObject ComputeIntegrity(byte[] data, int blockSize)
+        {
+            List<object> blocks = new List<object>();
+            string wholeHex;
+            using (SHA256 wholeSha = SHA256.Create())
+            using (SHA256 blockSha = SHA256.Create())
+            {
+                int offset = 0;
+                while (offset < data.Length)
+                {
+                    int len = Math.Min(blockSize, data.Length - offset);
+                    wholeSha.TransformBlock(data, offset, len, null, 0);
+                    blockSha.Initialize();
+                    blocks.Add(ToHex(blockSha.ComputeHash(data, offset, len)));
+                    offset += len;
+                }
+                wholeSha.TransformFinalBlock(new byte[0], 0, 0);
+                wholeHex = ToHex(wholeSha.Hash);
+            }
+            // 空文件红线：Electron 要求 blocks 至少包含 1 个空串 SHA-256，绝不能为空数组。
+            if (blocks.Count == 0) blocks.Add(wholeHex);
+
+            JsonObject integrity = new JsonObject(4);
+            integrity.Set("algorithm", "SHA256");
+            integrity.Set("hash", wholeHex);
+            integrity.Set("blockSize", (long)blockSize);
+            integrity.Set("blocks", blocks);
+            return integrity;
+        }
+
+        private static void ReadRawHeader(string asarPath, out byte[] headerJsonBytes, out long dataStart, out long fileLength)
+        {
+            using (FileStream fs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                fileLength = fs.Length;
+                if (fileLength < 16) throw new InvalidOperationException("Unsupported app.asar header in " + asarPath);
+                byte[] prefix = new byte[8];
+                if (fs.Read(prefix, 0, 8) != 8) throw new InvalidOperationException("Unsupported app.asar header in " + asarPath);
+                uint sizePicklePayload = BitConverter.ToUInt32(prefix, 0);
+                uint headerSize = BitConverter.ToUInt32(prefix, 4);
+                if (sizePicklePayload != 4 || headerSize == 0 || fileLength < 8L + headerSize)
+                    throw new InvalidOperationException("Unsupported app.asar size pickle in " + asarPath);
+
+                byte[] headerPickle = new byte[headerSize];
+                int read = 0;
+                while (read < headerPickle.Length)
+                {
+                    int n = fs.Read(headerPickle, read, headerPickle.Length - read);
+                    if (n <= 0) throw new InvalidOperationException("Unsupported app.asar header pickle in " + asarPath);
+                    read += n;
+                }
+                uint headerPayloadSize = BitConverter.ToUInt32(headerPickle, 0);
+                int headerStringSize = BitConverter.ToInt32(headerPickle, 4);
+                if (headerStringSize < 0) throw new InvalidOperationException("Unsupported app.asar header pickle in " + asarPath);
+                uint expectedPayloadSize = (uint)Align4(4 + headerStringSize);
+                if (headerPayloadSize != expectedPayloadSize || headerSize != 4 + headerPayloadSize)
+                    throw new InvalidOperationException("Unsupported app.asar header pickle in " + asarPath);
+
+                headerJsonBytes = new byte[headerStringSize];
+                Buffer.BlockCopy(headerPickle, 8, headerJsonBytes, 0, headerStringSize);
+                dataStart = 8L + headerSize;
+            }
+        }
+
+        public static string GetAsarHeaderHash(string asarPath)
+        {
+            byte[] headerBytes;
+            long dataStart;
+            long fileLength;
+            ReadRawHeader(asarPath, out headerBytes, out dataStart, out fileLength);
+            return Sha256Hex(headerBytes);
+        }
+
+        private static void ValidateAndWalkPaths(JsonObject node, string prefix, List<string> outFilePaths)
+        {
+            JsonObject files = node.GetOrNull("files") as JsonObject;
+            if (files == null) return;
+            for (int i = 0; i < files.Keys.Count; i++)
+            {
+                string name = files.Keys[i];
+                if (string.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0)
+                {
+                    throw new InvalidOperationException("ASAR 包含不安全路径: " + name);
+                }
+                string rel = string.IsNullOrEmpty(prefix) ? name : (prefix + "/" + name);
+                JsonObject child = files.Values[i] as JsonObject;
+                if (child == null) continue;
+                if (child.ContainsKey("files"))
+                {
+                    ValidateAndWalkPaths(child, rel, outFilePaths);
+                }
+                else if (outFilePaths != null)
+                {
+                    outFilePaths.Add(rel);
+                }
+            }
+        }
+
+        public static bool TestAsarFrontendArchive(string asarPath)
+        {
+            if (!File.Exists(asarPath)) return false;
+            try
+            {
+                byte[] headerBytes;
+                long dataStart;
+                long fileLength;
+                ReadRawHeader(asarPath, out headerBytes, out dataStart, out fileLength);
+                JsonObject root = FastJson.Parse(Encoding.UTF8.GetString(headerBytes)) as JsonObject;
+                if (root == null) return false;
+                List<string> paths = new List<string>(8192);
+                ValidateAndWalkPaths(root, "", paths);
+                bool hasI18n = false;
+                bool hasBundle = false;
+                for (int i = 0; i < paths.Count; i++)
+                {
+                    string p = paths[i];
+                    if (!hasI18n && p == "i18n/en-US.json") hasI18n = true;
+                    if (!hasBundle && IndexJsRegex.IsMatch(p)) hasBundle = true;
+                    if (hasI18n && hasBundle) return true;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static JsonObject FindNode(JsonObject root, string entryPath)
+        {
+            string[] parts = entryPath.Split('/');
+            JsonObject cur = root;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                JsonObject files = cur.GetOrNull("files") as JsonObject;
+                if (files == null) return null;
+                cur = files.GetOrNull(parts[i]) as JsonObject;
+                if (cur == null) return null;
+            }
+            return cur;
+        }
+
+        private static JsonObject EnsureDirectoryNode(JsonObject root, string dirPath)
+        {
+            if (string.IsNullOrEmpty(dirPath)) return root;
+            string[] parts = dirPath.Split('/');
+            JsonObject cur = root;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                JsonObject files = cur.GetOrNull("files") as JsonObject;
+                if (files == null)
+                {
+                    files = new JsonObject();
+                    cur.Set("files", files);
+                }
+                JsonObject next = files.GetOrNull(parts[i]) as JsonObject;
+                if (next == null)
+                {
+                    next = new JsonObject(1);
+                    next.Set("files", new JsonObject());
+                    files.Set(parts[i], next);
+                }
+                cur = next;
+            }
+            return cur;
+        }
+
+        private static long ParseOffset(object raw)
+        {
+            if (raw == null) return -1L;
+            if (raw is long) return (long)raw;
+            if (raw is int) return (long)(int)raw;
+            long v;
+            if (long.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+                return v;
+            throw new FormatException("ASAR offset 无效: " + raw);
+        }
+
+        private static long ParseSize(object raw)
+        {
+            if (raw == null) return 0L;
+            if (raw is long) return (long)raw;
+            if (raw is int) return (long)(int)raw;
+            return long.Parse(Convert.ToString(raw, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture);
+        }
+
+        private static bool IsUnpacked(JsonObject node)
+        {
+            object v = node.GetOrNull("unpacked");
+            return (v is bool) && (bool)v;
+        }
+
+        private static byte[] ReadEntryFromStream(FileStream fs, long dataStart, long fileLength, JsonObject node, string entryPath)
+        {
+            if (node.ContainsKey("files")) throw new InvalidOperationException("ASAR 条目是目录: " + entryPath);
+            if (node.ContainsKey("link")) throw new InvalidOperationException("ASAR 条目是软链接: " + entryPath);
+            if (IsUnpacked(node)) throw new InvalidOperationException("ASAR 条目是 unpacked: " + entryPath);
+
+            long size = ParseSize(node.GetOrNull("size"));
+            if (size <= 0) return new byte[0];
+            long offset = ParseOffset(node.GetOrNull("offset"));
+            if (offset < 0 || dataStart + offset + size > fileLength)
+                throw new InvalidOperationException("ASAR 文件边界无效: " + entryPath);
+
+            byte[] buf = new byte[size];
+            fs.Seek(dataStart + offset, SeekOrigin.Begin);
+            int read = 0;
+            while (read < buf.Length)
+            {
+                int n = fs.Read(buf, read, buf.Length - read);
+                if (n <= 0) throw new InvalidOperationException("ASAR 文件内容不完整: " + entryPath);
+                read += n;
+            }
+            return buf;
+        }
+
+        private sealed class JsItem
+        {
+            public string RelPath;
+            public string FileName;
+            public long OrigOffset;
+            public long OrigSize;
+            public JsonObject Node;
+        }
+
+        private static void CollectDirsWithJs(JsonObject dirNode, string prefix, int depth, List<KeyValuePair<string, JsonObject>> candidates)
+        {
+            if (depth > 4) return;
+            JsonObject files = dirNode.GetOrNull("files") as JsonObject;
+            if (files == null) return;
+            bool hasJs = false;
+            for (int i = 0; i < files.Keys.Count; i++)
+            {
+                string name = files.Keys[i];
+                JsonObject child = files.Values[i] as JsonObject;
+                if (child == null) continue;
+                if (child.ContainsKey("files"))
+                {
+                    string sub = string.IsNullOrEmpty(prefix) ? name : (prefix + "/" + name);
+                    CollectDirsWithJs(child, sub, depth + 1, candidates);
+                }
+                else if (name.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && !child.ContainsKey("link") && !IsUnpacked(child))
+                {
+                    hasJs = true;
+                }
+            }
+            if (hasJs && !string.IsNullOrEmpty(prefix))
+            {
+                candidates.Add(new KeyValuePair<string, JsonObject>(prefix, dirNode));
+            }
+        }
+
+        private static bool DirHasIndexJs(JsonObject dirNode)
+        {
+            JsonObject files = dirNode.GetOrNull("files") as JsonObject;
+            if (files == null) return false;
+            for (int i = 0; i < files.Keys.Count; i++)
+            {
+                if (SimpleIndexJsNameRegex.IsMatch(files.Keys[i])) return true;
+            }
+            return false;
+        }
+
+        private static string ResolveAssetsDirInHeader(JsonObject root, FileStream fs, long dataStart, long fileLength, out JsonObject assetsDirNode)
+        {
+            JsonObject known = FindNode(root, "assets/v1");
+            if (known != null)
+            {
+                JsonObject kf = known.GetOrNull("files") as JsonObject;
+                if (kf != null)
+                {
+                    for (int i = 0; i < kf.Keys.Count; i++)
+                    {
+                        JsonObject ch = kf.Values[i] as JsonObject;
+                        if (ch != null && !ch.ContainsKey("files") && kf.Keys[i].EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+                        {
+                            assetsDirNode = known;
+                            return "assets/v1";
+                        }
+                    }
+                }
+            }
+
+            List<KeyValuePair<string, JsonObject>> candidates = new List<KeyValuePair<string, JsonObject>>();
+            CollectDirsWithJs(root, "", 0, candidates);
+            candidates.Sort(delegate(KeyValuePair<string, JsonObject> a, KeyValuePair<string, JsonObject> b)
+            {
+                bool ai = DirHasIndexJs(a.Value);
+                bool bi = DirHasIndexJs(b.Value);
+                return bi.CompareTo(ai);
+            });
+
+            string probeNeedle = "\"en-US\",\"de-DE\",\"fr-FR\",\"ko-KR\",\"ja-JP\"";
+            for (int d = 0; d < candidates.Count; d++)
+            {
+                JsonObject files = candidates[d].Value.GetOrNull("files") as JsonObject;
+                if (files == null) continue;
+                for (int i = 0; i < files.Keys.Count; i++)
+                {
+                    if (!files.Keys[i].EndsWith(".js", StringComparison.OrdinalIgnoreCase)) continue;
+                    JsonObject child = files.Values[i] as JsonObject;
+                    if (child == null || child.ContainsKey("files") || child.ContainsKey("link") || IsUnpacked(child)) continue;
+                    byte[] raw = ReadEntryFromStream(fs, dataStart, fileLength, child, candidates[d].Key + "/" + files.Keys[i]);
+                    string txt = Encoding.UTF8.GetString(raw);
+                    if (txt.IndexOf(probeNeedle, StringComparison.Ordinal) >= 0)
+                    {
+                        assetsDirNode = candidates[d].Value;
+                        return candidates[d].Key;
+                    }
+                }
+            }
+
+            for (int d = 0; d < candidates.Count; d++)
+            {
+                if (DirHasIndexJs(candidates[d].Value))
+                {
+                    assetsDirNode = candidates[d].Value;
+                    return candidates[d].Key;
+                }
+            }
+
+            assetsDirNode = null;
+            return null;
+        }
+
+        private static string BuildSlashGlossReplacement(Match match, string replacementTemplate, bool patched)
+        {
+            string val = match.Value;
+            string original = val.Substring(val.IndexOf(':') + 1).TrimStart();
+            if (patched && original.Length > 0) original = original.Substring(1);
+            string item = match.Groups[3].Value;
+            string jsx = match.Groups[1].Value;
+            return Regex.Replace(replacementTemplate, "__ORIGINAL__|__ITEM__|__JSX__", delegate(Match tok)
+            {
+                if (tok.Value == "__ORIGINAL__") return original;
+                if (tok.Value == "__ITEM__") return item;
+                return jsx;
+            });
+        }
+
+        private static string ApplySlashCommandMenuText(
+            string text,
+            Regex moduleRe,
+            string marker,
+            string anchorPattern,
+            string replacementTemplate,
+            string suffixTemplate,
+            string encodedLabels,
+            JsonObject expectedLabels,
+            out string status)
+        {
+            if (!moduleRe.IsMatch(text)) throw new InvalidOperationException("SlashCommandMenuPopupBody export not found");
+
+            string suffix = "\n" + marker + suffixTemplate.Replace("__LABELS__", encodedLabels);
+            if (text.Contains(marker))
+            {
+                string separator = "\n" + marker;
+                int markerCount = Regex.Matches(text, Regex.Escape(marker)).Count;
+                if (markerCount != 1 || !text.Contains(separator))
+                    throw new InvalidOperationException("Ambiguous slash command gloss marker");
+
+                int index = text.IndexOf(separator, StringComparison.Ordinal);
+                string body = text.Substring(0, index);
+                string tail = text.Substring(index + separator.Length);
+                int splitIdx = suffixTemplate.IndexOf("__LABELS__", StringComparison.Ordinal);
+                if (splitIdx < 0) throw new InvalidOperationException("Unrecognized existing slash command helper");
+                string left = suffixTemplate.Substring(0, splitIdx);
+                string right = suffixTemplate.Substring(splitIdx + "__LABELS__".Length);
+                if (!tail.StartsWith(left, StringComparison.Ordinal) || !tail.EndsWith(right, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Unrecognized existing slash command helper");
+
+                string prevJson = tail.Substring(left.Length, tail.Length - left.Length - right.Length);
+                JsonObject previous = FastJson.Parse(prevJson) as JsonObject;
+                if (previous == null) throw new InvalidOperationException("Unrecognized existing slash command helper");
+
+                string patchedPattern = anchorPattern.Replace("children:", "children:\\[");
+                MatchCollection anchors = Regex.Matches(body, patchedPattern);
+                if (anchors.Count != 1) throw new InvalidOperationException("Existing slash menu row is missing or ambiguous");
+                string repl = BuildSlashGlossReplacement(anchors[0], replacementTemplate, true);
+                int start = anchors[0].Index;
+                if (body.Length < start + repl.Length || !string.Equals(body.Substring(start, repl.Length), repl, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Existing slash menu row does not match the patch");
+
+                bool same = previous.Count == expectedLabels.Count;
+                if (same)
+                {
+                    for (int i = 0; i < expectedLabels.Keys.Count; i++)
+                    {
+                        string k = expectedLabels.Keys[i];
+                        object pv;
+                        if (!previous.TryGet(k, out pv) || !string.Equals(pv as string, expectedLabels.Values[i] as string, StringComparison.Ordinal))
+                        {
+                            same = false;
+                            break;
+                        }
+                    }
+                }
+                if (same)
+                {
+                    status = "already";
+                    return text;
+                }
+                status = "updated";
+                return body + suffix;
+            }
+
+            if (text.Contains("__claudeZhSlashGloss") || text.Contains("__claudeZhSlashLabels"))
+                throw new InvalidOperationException("Slash command helper name already exists");
+
+            MatchCollection newAnchors = Regex.Matches(text, anchorPattern);
+            if (newAnchors.Count != 1) throw new InvalidOperationException("Expected exactly one slash menu label anchor");
+            Match anchor = newAnchors[0];
+            if (!Regex.IsMatch(text, Regex.Escape(anchor.Groups[3].Value) + "\\.type\\s*===\\s*\"skill\""))
+                throw new InvalidOperationException("Slash menu skill row not found");
+
+            string newRepl = BuildSlashGlossReplacement(anchor, replacementTemplate, false);
+            string updated = text.Substring(0, anchor.Index) + newRepl + text.Substring(anchor.Index + anchor.Length);
+            status = "updated";
+            return updated + suffix;
+        }
+
+        private sealed class UnchangedSpan
+        {
+            public long OrigOffset;
+            public long Size;
+            public JsonObject Node;
+        }
+
+        private struct CopySegment
+        {
+            public long SrcOffset;
+            public long Length;
+            public CopySegment(long s, long l) { SrcOffset = s; Length = l; }
+        }
+
+        private sealed class UpsertPayload
+        {
+            public string RelPath;
+            public byte[] Bytes;
+            public JsonObject Integrity;
+            public JsonObject TargetNode;
+        }
+
+        private static void CollectUnchangedNodes(JsonObject node, string prefix, HashSet<string> modifiedPaths, List<UnchangedSpan> list)
+        {
+            JsonObject files = node.GetOrNull("files") as JsonObject;
+            if (files == null) return;
+            for (int i = 0; i < files.Keys.Count; i++)
+            {
+                string name = files.Keys[i];
+                string rel = string.IsNullOrEmpty(prefix) ? name : (prefix + "/" + name);
+                JsonObject child = files.Values[i] as JsonObject;
+                if (child == null) continue;
+                if (child.ContainsKey("files"))
+                {
+                    CollectUnchangedNodes(child, rel, modifiedPaths, list);
+                    continue;
+                }
+                if (modifiedPaths.Contains(rel)) continue;
+                if (child.ContainsKey("link") || IsUnpacked(child)) continue;
+
+                long offset = ParseOffset(child.GetOrNull("offset"));
+                long size = ParseSize(child.GetOrNull("size"));
+                list.Add(new UnchangedSpan { OrigOffset = offset, Size = size, Node = child });
+            }
+        }
+
+        private static void BuildPicklePrefix(byte[] headerBytes, out byte[] prefix, out byte[] headerPickle)
+        {
+            int rawPayloadSize = 4 + headerBytes.Length;
+            int headerPayloadSize = Align4(rawPayloadSize);
+            int headerSize = 4 + headerPayloadSize;
+            headerPickle = new byte[headerSize];
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerPayloadSize), 0, headerPickle, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((int)headerBytes.Length), 0, headerPickle, 4, 4);
+            Buffer.BlockCopy(headerBytes, 0, headerPickle, 8, headerBytes.Length);
+
+            prefix = new byte[8];
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)4), 0, prefix, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerSize), 0, prefix, 4, 4);
+        }
+
+        public static IonDistPatchResult PatchIonDistAsar(
+            string asarPath,
+            string lang,
+            string baseLanguageList,
+            string languageListPattern,
+            string frontendPackPath,
+            string statsigPackPath,
+            string localizedDynamicPath,
+            string hardcodedJsonPath,
+            string slashMarker,
+            string slashModulePattern,
+            string slashAnchorPattern,
+            string slashReplacement,
+            string slashSuffix,
+            string slashEncodedLabels,
+            int blockSize,
+            int maxWorkers)
+        {
+            IonDistPatchResult result = new IonDistPatchResult();
+            byte[] origHeaderBytes;
+            long origDataStart;
+            long origFileLength;
+            ReadRawHeader(asarPath, out origHeaderBytes, out origDataStart, out origFileLength);
+            JsonObject root = FastJson.Parse(Encoding.UTF8.GetString(origHeaderBytes)) as JsonObject;
+            if (root == null) throw new InvalidOperationException("ion-dist.asar 头部 JSON 无效");
+            ValidateAndWalkPaths(root, "", null);
+
+            AhoCorasickPatcher.RuleSet ruleSet = AhoCorasickPatcher.BuildRuleSetFromJsonFile(hardcodedJsonPath);
+            Regex langRegex = new Regex(languageListPattern, RegexOptions.Compiled);
+            string langReplacement = baseLanguageList + ",\"" + lang + "\"]";
+            string langAnchorNeedle = "\"en-US\",\"de-DE\",\"fr-FR\",\"ko-KR\",\"ja-JP\"";
+            Regex slashModuleRe = new Regex(slashModulePattern, RegexOptions.Compiled);
+            JsonObject slashExpectedLabels = FastJson.Parse(slashEncodedLabels) as JsonObject;
+
+            Dictionary<string, byte[]> upsertMap = new Dictionary<string, byte[]>(1024, StringComparer.Ordinal);
+            List<string> modifiedExistingSet = new List<string>(1024);
+
+            int regChanged = 0;
+            int regAlready = 0;
+            int hardcodedFiles = 0;
+            int hardcodedReplacements = 0;
+            int displayNamesPatched = 0;
+            int displayNamesAlready = 0;
+            object slashLock = new object();
+            object mapLock = new object();
+            List<KeyValuePair<JsItem, string[]>> slashCandidates = new List<KeyValuePair<JsItem, string[]>>();
+
+            using (FileStream srcFs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                JsonObject assetsDirNode;
+                string assetsRelDir = ResolveAssetsDirInHeader(root, srcFs, origDataStart, origFileLength, out assetsDirNode);
+                if (assetsDirNode == null)
+                {
+                    throw new InvalidOperationException("未找到前端 JS bundle（在 ion-dist.asar 内未定位到前端主 bundle）。Claude 前端目录结构可能已变化，请带上安装日志反馈。");
+                }
+                result.AssetsRelativeDir = assetsRelDir;
+
+                JsonObject assetsFiles = assetsDirNode.GetOrNull("files") as JsonObject;
+                List<JsItem> jsItems = new List<JsItem>(assetsFiles.Count);
+                for (int i = 0; i < assetsFiles.Keys.Count; i++)
+                {
+                    string name = assetsFiles.Keys[i];
+                    if (!name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) continue;
+                    JsonObject ch = assetsFiles.Values[i] as JsonObject;
+                    if (ch == null || ch.ContainsKey("files") || ch.ContainsKey("link") || IsUnpacked(ch)) continue;
+                    jsItems.Add(new JsItem
+                    {
+                        RelPath = assetsRelDir + "/" + name,
+                        FileName = name,
+                        OrigOffset = ParseOffset(ch.GetOrNull("offset")),
+                        OrigSize = ParseSize(ch.GetOrNull("size")),
+                        Node = ch
+                    });
+                }
+                result.TotalJsFiles = jsItems.Count;
+
+                // 按物理 offset 升序排序后分批顺序读出，最大化磁盘顺序读吞吐并控制内存峰值。
+                jsItems.Sort(delegate(JsItem a, JsItem b) { return a.OrigOffset.CompareTo(b.OrigOffset); });
+
+                const long batchByteBudget = 24L * 1024 * 1024;
+                int cursor = 0;
+                while (cursor < jsItems.Count)
+                {
+                    int batchStart = cursor;
+                    long batchBytes = 0;
+                    while (cursor < jsItems.Count)
+                    {
+                        long sz = jsItems[cursor].OrigSize;
+                        if (cursor > batchStart && batchBytes + sz > batchByteBudget) break;
+                        batchBytes += sz;
+                        cursor++;
+                    }
+                    int batchCount = cursor - batchStart;
+                    byte[][] rawBatch = new byte[batchCount][];
+                    for (int b = 0; b < batchCount; b++)
+                    {
+                        JsItem it = jsItems[batchStart + b];
+                        rawBatch[b] = ReadEntryFromStream(srcFs, origDataStart, origFileLength, it.Node, it.RelPath);
+                    }
+
+                    Parallel.For(
+                        0,
+                        batchCount,
+                        new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxWorkers) },
+                        delegate() { return ruleSet.CreateWorkspace(); },
+                        delegate(int b, ParallelLoopState st, AhoCorasickPatcher.ThreadWorkspace ws)
+                        {
+                            JsItem it = jsItems[batchStart + b];
+                            string origText = Encoding.UTF8.GetString(rawBatch[b]);
+                            rawBatch[b] = null; // 尽早释放原始字节引用
+                            string cur = origText;
+
+                            // 步骤 1：Register-Language（语言白名单注册）
+                            if (cur.IndexOf(langAnchorNeedle, StringComparison.Ordinal) >= 0 && langRegex.IsMatch(cur))
+                            {
+                                string afterReg = langRegex.Replace(cur, langReplacement);
+                                if (string.Equals(afterReg, cur, StringComparison.Ordinal))
+                                {
+                                    Interlocked.Increment(ref regAlready);
+                                }
+                                else
+                                {
+                                    cur = afterReg;
+                                    Interlocked.Increment(ref regChanged);
+                                }
+                            }
+
+                            // 步骤 2：Patch-HardcodedFrontendStrings（Aho-Corasick 零漂移硬编码替换）
+                            int hcCount;
+                            string afterHc = ruleSet.PatchText(cur, ws, out hcCount);
+                            if (hcCount > 0)
+                            {
+                                cur = afterHc;
+                                Interlocked.Increment(ref hardcodedFiles);
+                                Interlocked.Add(ref hardcodedReplacements, hcCount);
+                            }
+
+                            // 步骤 3 预筛：若命中 SlashCommandMenuPopupBody 导出锚点，暂存待全局判定候选唯一性后再走步骤 4。
+                            if (cur.IndexOf("SlashCommandMenuPopupBody", StringComparison.Ordinal) >= 0 && slashModuleRe.IsMatch(cur))
+                            {
+                                lock (slashLock)
+                                {
+                                    slashCandidates.Add(new KeyValuePair<JsItem, string[]>(it, new string[] { origText, cur }));
+                                }
+                                return ws;
+                            }
+
+                            // 步骤 4：Patch-LanguageDisplayNames（语言显示名拦截）
+                            if (cur.IndexOf("Intl.DisplayNames", StringComparison.Ordinal) >= 0 ||
+                                cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0)
+                            {
+                                if (cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0)
+                                {
+                                    Interlocked.Increment(ref displayNamesAlready);
+                                }
+                                else
+                                {
+                                    cur = cur + DisplayNamePatchIife;
+                                    Interlocked.Increment(ref displayNamesPatched);
+                                }
+                            }
+
+                            if (!string.Equals(cur, origText, StringComparison.Ordinal))
+                            {
+                                byte[] encoded = Utf8NoBom.GetBytes(cur);
+                                lock (mapLock)
+                                {
+                                    upsertMap[it.RelPath] = encoded;
+                                    modifiedExistingSet.Add(it.RelPath);
+                                }
+                            }
+                            return ws;
+                        },
+                        delegate(AhoCorasickPatcher.ThreadWorkspace ws) { });
+                }
+
+                if (regChanged + regAlready == 0)
+                {
+                    throw new InvalidOperationException("未能注册中文语言，Claude 前端 bundle 格式可能已经变化。");
+                }
+
+                // 完成步骤 3（斜杠命令双语菜单）与被延后的步骤 4
+                if (slashCandidates.Count != 1)
+                {
+                    result.SlashStatus = "skipped";
+                    result.SlashWarning = "expected one menu component";
+                    for (int s = 0; s < slashCandidates.Count; s++)
+                    {
+                        JsItem it = slashCandidates[s].Key;
+                        string origText = slashCandidates[s].Value[0];
+                        string cur = slashCandidates[s].Value[1];
+                        if (cur.IndexOf("Intl.DisplayNames", StringComparison.Ordinal) >= 0 ||
+                            cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0)
+                        {
+                            if (cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0) displayNamesAlready++;
+                            else { cur = cur + DisplayNamePatchIife; displayNamesPatched++; }
+                        }
+                        if (!string.Equals(cur, origText, StringComparison.Ordinal))
+                        {
+                            upsertMap[it.RelPath] = Utf8NoBom.GetBytes(cur);
+                            modifiedExistingSet.Add(it.RelPath);
+                        }
+                    }
+                }
+                else
+                {
+                    JsItem it = slashCandidates[0].Key;
+                    string origText = slashCandidates[0].Value[0];
+                    string cur = slashCandidates[0].Value[1];
+                    result.SlashFileName = it.FileName;
+                    try
+                    {
+                        string st;
+                        cur = ApplySlashCommandMenuText(
+                            cur, slashModuleRe, slashMarker, slashAnchorPattern,
+                            slashReplacement, slashSuffix, slashEncodedLabels, slashExpectedLabels, out st);
+                        result.SlashStatus = st;
+                    }
+                    catch (Exception ex)
+                    {
+                        result.SlashStatus = "skipped";
+                        result.SlashWarning = ex.Message;
+                    }
+                    if (cur.IndexOf("Intl.DisplayNames", StringComparison.Ordinal) >= 0 ||
+                        cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0)
+                    {
+                        if (cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0) displayNamesAlready++;
+                        else { cur = cur + DisplayNamePatchIife; displayNamesPatched++; }
+                    }
+                    if (!string.Equals(cur, origText, StringComparison.Ordinal))
+                    {
+                        upsertMap[it.RelPath] = Utf8NoBom.GetBytes(cur);
+                        modifiedExistingSet.Add(it.RelPath);
+                    }
+                }
+
+                // 写入 3 类中文词库与覆盖合并 i18n/en-US.json
+                byte[] frontendPackBytes = File.ReadAllBytes(frontendPackPath);
+                byte[] statsigPackBytes = File.ReadAllBytes(statsigPackPath);
+                upsertMap["i18n/" + lang + ".json"] = frontendPackBytes;
+                upsertMap["i18n/statsig/" + lang + ".json"] = statsigPackBytes;
+
+                JsonObject dynamicEnNode = FindNode(root, "i18n/dynamic/en-US.json");
+                if (dynamicEnNode != null && !dynamicEnNode.ContainsKey("files") && !dynamicEnNode.ContainsKey("link") && !IsUnpacked(dynamicEnNode))
+                {
+                    byte[] dynamicBytes;
+                    if (!string.IsNullOrEmpty(localizedDynamicPath) && File.Exists(localizedDynamicPath))
+                    {
+                        dynamicBytes = File.ReadAllBytes(localizedDynamicPath);
+                    }
+                    else
+                    {
+                        dynamicBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, dynamicEnNode, "i18n/dynamic/en-US.json");
+                    }
+                    upsertMap["i18n/dynamic/" + lang + ".json"] = dynamicBytes;
+                    result.DynamicInstalled = true;
+                }
+
+                JsonObject enUsNode = FindNode(root, "i18n/en-US.json");
+                if (enUsNode != null && !enUsNode.ContainsKey("files") && !enUsNode.ContainsKey("link") && !IsUnpacked(enUsNode))
+                {
+                    try
+                    {
+                        byte[] enUsBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, enUsNode, "i18n/en-US.json");
+                        string enUsText = Encoding.UTF8.GetString(enUsBytes);
+                        string overrideText = Encoding.UTF8.GetString(frontendPackBytes);
+                        LocaleMergeResult merged = LocaleMerger.Merge(enUsText, overrideText);
+                        result.MergedLocaleEntries = merged.Changed;
+                        if (merged.Changed > 0)
+                        {
+                            upsertMap["i18n/en-US.json"] = Utf8NoBom.GetBytes(merged.Json);
+                            modifiedExistingSet.Add("i18n/en-US.json");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        result.MergeWarning = ex.Message;
+                    }
+                }
+            }
+
+            result.RegisterChanged = regChanged;
+            result.RegisterAlready = regAlready;
+            result.HardcodedFiles = hardcodedFiles;
+            result.HardcodedReplacements = hardcodedReplacements;
+            result.DisplayNamesPatched = displayNamesPatched;
+            result.DisplayNamesAlready = displayNamesAlready;
+            result.ModifiedExistingEntries = modifiedExistingSet.Count;
+            result.UpsertedEntries = upsertMap.Count;
+
+            // 并行仅对实际改动与新增的条目计算 4MB 分块 SHA-256（跳过 93%+ 未改动条目！）
+            List<UpsertPayload> upserts = new List<UpsertPayload>(upsertMap.Count);
+            foreach (KeyValuePair<string, byte[]> kv in upsertMap)
+            {
+                upserts.Add(new UpsertPayload { RelPath = kv.Key, Bytes = kv.Value });
+            }
+            upserts.Sort(delegate(UpsertPayload a, UpsertPayload b) { return string.CompareOrdinal(a.RelPath, b.RelPath); });
+
+            Parallel.For(
+                0,
+                upserts.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxWorkers) },
+                delegate(int idx)
+                {
+                    upserts[idx].Integrity = ComputeIntegrity(upserts[idx].Bytes, blockSize);
+                });
+
+            // 收集所有未改动打包条目，按原物理 offset 排序并合并相邻连续拷贝段（同时支持共享 offset 去重）
+            HashSet<string> upsertKeySet = new HashSet<string>(upsertMap.Keys, StringComparer.Ordinal);
+            List<UnchangedSpan> unchanged = new List<UnchangedSpan>(8192);
+            CollectUnchangedNodes(root, "", upsertKeySet, unchanged);
+            unchanged.Sort(delegate(UnchangedSpan a, UnchangedSpan b)
+            {
+                int cmp = a.OrigOffset.CompareTo(b.OrigOffset);
+                return cmp != 0 ? cmp : b.Size.CompareTo(a.Size);
+            });
+
+            List<CopySegment> copySegments = new List<CopySegment>(1024);
+            long newOffset = 0L;
+            long prevOrigOffset = -1L;
+            long prevSize = -1L;
+            long prevAssignedNewOffset = -1L;
+            long unchangedTotalBytes = 0L;
+
+            for (int i = 0; i < unchanged.Count; i++)
+            {
+                UnchangedSpan u = unchanged[i];
+                if (u.Size == 0)
+                {
+                    u.Node.Set("offset", newOffset.ToString(CultureInfo.InvariantCulture));
+                    continue;
+                }
+                if (u.OrigOffset == prevOrigOffset && u.Size == prevSize)
+                {
+                    // 保留原包中的共享 offset 去重语义
+                    u.Node.Set("offset", prevAssignedNewOffset.ToString(CultureInfo.InvariantCulture));
+                    continue;
+                }
+                u.Node.Set("offset", newOffset.ToString(CultureInfo.InvariantCulture));
+                prevOrigOffset = u.OrigOffset;
+                prevSize = u.Size;
+                prevAssignedNewOffset = newOffset;
+
+                unchangedTotalBytes += u.Size;
+                if (copySegments.Count > 0)
+                {
+                    CopySegment last = copySegments[copySegments.Count - 1];
+                    if (last.SrcOffset + last.Length == u.OrigOffset)
+                    {
+                        copySegments[copySegments.Count - 1] = new CopySegment(last.SrcOffset, last.Length + u.Size);
+                    }
+                    else
+                    {
+                        copySegments.Add(new CopySegment(u.OrigOffset, u.Size));
+                    }
+                }
+                else
+                {
+                    copySegments.Add(new CopySegment(u.OrigOffset, u.Size));
+                }
+                newOffset += u.Size;
+            }
+
+            // 将所有改动与新增条目接入头树并顺序排布在 payload 尾部
+            for (int i = 0; i < upserts.Count; i++)
+            {
+                UpsertPayload up = upserts[i];
+                int slash = up.RelPath.LastIndexOf('/');
+                string dirPath = slash > 0 ? up.RelPath.Substring(0, slash) : "";
+                string fileName = slash >= 0 ? up.RelPath.Substring(slash + 1) : up.RelPath;
+                JsonObject dirNode = EnsureDirectoryNode(root, dirPath);
+                JsonObject dirFiles = dirNode.GetOrNull("files") as JsonObject;
+                JsonObject node = dirFiles.GetOrNull(fileName) as JsonObject;
+                if (node == null)
+                {
+                    node = new JsonObject(3);
+                    dirFiles.Set(fileName, node);
+                }
+                node.Set("size", (long)up.Bytes.Length);
+                node.Set("offset", newOffset.ToString(CultureInfo.InvariantCulture));
+                node.Set("integrity", up.Integrity);
+                up.TargetNode = node;
+                newOffset += up.Bytes.Length;
+            }
+
+            result.ReusedUnchangedEntries = unchanged.Count;
+            result.ReusedUnchangedBytes = unchangedTotalBytes;
+            result.MergedCopySegments = copySegments.Count;
+
+            byte[] newHeaderBytes = FastJson.SerializeToUtf8Bytes(root, origHeaderBytes.Length + 4096);
+            result.NewHeaderHash = Sha256Hex(newHeaderBytes);
+
+            byte[] prefix;
+            byte[] headerPickle;
+            BuildPicklePrefix(newHeaderBytes, out prefix, out headerPickle);
+
+            string tempPath = asarPath + ".zh-cn-new";
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+
+            try
+            {
+                byte[] ioBuffer = new byte[4 * 1024 * 1024];
+                using (FileStream srcFs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (FileStream dstFs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024))
+                {
+                    dstFs.Write(prefix, 0, prefix.Length);
+                    dstFs.Write(headerPickle, 0, headerPickle.Length);
+
+                    for (int s = 0; s < copySegments.Count; s++)
+                    {
+                        CopySegment seg = copySegments[s];
+                        srcFs.Seek(origDataStart + seg.SrcOffset, SeekOrigin.Begin);
+                        long remaining = seg.Length;
+                        while (remaining > 0)
+                        {
+                            int want = remaining > ioBuffer.Length ? ioBuffer.Length : (int)remaining;
+                            int r = srcFs.Read(ioBuffer, 0, want);
+                            if (r <= 0) throw new InvalidOperationException("ion-dist.asar 源数据区读取不完整");
+                            dstFs.Write(ioBuffer, 0, r);
+                            remaining -= r;
+                        }
+                    }
+
+                    for (int i = 0; i < upserts.Count; i++)
+                    {
+                        byte[] b = upserts[i].Bytes;
+                        if (b.Length > 0) dstFs.Write(b, 0, b.Length);
+                    }
+                }
+
+                if (!TestAsarFrontendArchive(tempPath))
+                {
+                    throw new InvalidOperationException("重新打包后的 ion-dist.asar 未通过结构校验。");
+                }
+                if (File.Exists(asarPath)) File.Delete(asarPath);
+                File.Move(tempPath, asarPath);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+
+            return result;
+        }
+
+        public static DesktopShellPatchPlan PrepareDesktopShellPatch(string asarPath, string desktopPackPath, string lang)
+        {
+            DesktopShellPatchPlan plan = new DesktopShellPatchPlan
+            {
+                AsarPath = asarPath,
+                Lang = lang
+            };
+
+            byte[] headerBytes;
+            long dataStart;
+            long fileLength;
+            ReadRawHeader(asarPath, out headerBytes, out dataStart, out fileLength);
+            JsonObject root = FastJson.Parse(Encoding.UTF8.GetString(headerBytes)) as JsonObject;
+            if (root == null) throw new InvalidOperationException("app.asar 头部 JSON 无效");
+
+            List<string> paths = new List<string>(4096);
+            ValidateAndWalkPaths(root, "", paths);
+
+            string basePath = "resources/i18n/en-US.json";
+            JsonObject baseNode = FindNode(root, basePath);
+            if (baseNode == null)
+            {
+                plan.Skipped = true;
+                plan.SkipReason = "missing_base";
+                return plan;
+            }
+
+            byte[] desktopBytes = File.ReadAllBytes(desktopPackPath);
+            try
+            {
+                byte[] enUsBytes;
+                using (FileStream fs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    enUsBytes = ReadEntryFromStream(fs, dataStart, fileLength, baseNode, basePath);
+                }
+                LocaleMergeResult merged = LocaleMerger.Merge(
+                    Encoding.UTF8.GetString(enUsBytes),
+                    Encoding.UTF8.GetString(desktopBytes));
+                plan.MergedCount = merged.Changed;
+                if (merged.Changed > 0)
+                {
+                    plan.NewEnUsBytes = Utf8NoBom.GetBytes(merged.Json);
+                }
+            }
+            catch (Exception ex)
+            {
+                plan.Skipped = true;
+                plan.SkipReason = "invalid_json";
+                plan.SkipError = ex.Message;
+                return plan;
+            }
+
+            string localePath = "resources/i18n/" + lang + ".json";
+            JsonObject i18nParent = FindNode(root, "resources/i18n");
+            bool hasLocale = FindNode(root, localePath) != null;
+            if (!hasLocale && i18nParent != null && i18nParent.ContainsKey("files"))
+            {
+                plan.AddLocaleEntry = true;
+                plan.NewLocaleBytes = desktopBytes;
+            }
+
+            plan.Header = root;
+            plan.OldDataStart = dataStart;
+            plan.OldPayloadLength = fileLength - dataStart;
+            plan.ExpectedEntryCount = paths.Count + (plan.AddLocaleEntry ? 1 : 0);
+            plan.NeedsWrite = (plan.MergedCount > 0) || plan.AddLocaleEntry;
+            return plan;
+        }
+
+        public static DesktopShellPatchResult CommitDesktopShellPatch(DesktopShellPatchPlan plan, int blockSize)
+        {
+            DesktopShellPatchResult res = new DesktopShellPatchResult
+            {
+                MergedCount = plan.MergedCount,
+                AddedLocale = plan.AddLocaleEntry
+            };
+            if (!plan.NeedsWrite) return res;
+            if (plan.OldPayloadLength < 0) throw new InvalidOperationException("app.asar 长度异常: " + plan.AsarPath);
+
+            long appendOffset = plan.OldPayloadLength;
+            if (plan.MergedCount > 0 && plan.NewEnUsBytes != null)
+            {
+                JsonObject baseNode = FindNode(plan.Header, "resources/i18n/en-US.json");
+                baseNode.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
+                baseNode.Set("size", (long)plan.NewEnUsBytes.Length);
+                if (baseNode.ContainsKey("integrity"))
+                {
+                    baseNode.Set("integrity", ComputeIntegrity(plan.NewEnUsBytes, blockSize));
+                }
+                appendOffset += plan.NewEnUsBytes.Length;
+            }
+
+            if (plan.AddLocaleEntry && plan.NewLocaleBytes != null)
+            {
+                JsonObject parentFiles = (FindNode(plan.Header, "resources/i18n").GetOrNull("files")) as JsonObject;
+                JsonObject newNode = new JsonObject(3);
+                newNode.Set("size", (long)plan.NewLocaleBytes.Length);
+                newNode.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
+                newNode.Set("integrity", ComputeIntegrity(plan.NewLocaleBytes, blockSize));
+                parentFiles.Set(plan.Lang + ".json", newNode);
+            }
+
+            byte[] newHeaderBytes = FastJson.SerializeToUtf8Bytes(plan.Header, 655360);
+            res.NewHeaderHash = Sha256Hex(newHeaderBytes);
+            byte[] prefix;
+            byte[] headerPickle;
+            BuildPicklePrefix(newHeaderBytes, out prefix, out headerPickle);
+
+            string tempPath = plan.AsarPath + ".zh-cn-new";
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+
+            try
+            {
+                byte[] ioBuffer = new byte[4 * 1024 * 1024];
+                using (FileStream srcFs = File.Open(plan.AsarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (FileStream dstFs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024))
+                {
+                    dstFs.Write(prefix, 0, prefix.Length);
+                    dstFs.Write(headerPickle, 0, headerPickle.Length);
+                    srcFs.Seek(plan.OldDataStart, SeekOrigin.Begin);
+                    int r;
+                    while ((r = srcFs.Read(ioBuffer, 0, ioBuffer.Length)) > 0)
+                    {
+                        dstFs.Write(ioBuffer, 0, r);
+                    }
+                    if (plan.MergedCount > 0 && plan.NewEnUsBytes != null && plan.NewEnUsBytes.Length > 0)
+                    {
+                        dstFs.Write(plan.NewEnUsBytes, 0, plan.NewEnUsBytes.Length);
+                    }
+                    if (plan.AddLocaleEntry && plan.NewLocaleBytes != null && plan.NewLocaleBytes.Length > 0)
+                    {
+                        dstFs.Write(plan.NewLocaleBytes, 0, plan.NewLocaleBytes.Length);
+                    }
+                }
+
+                // 校验新写入的 app.asar 头部合法且条目总数精确匹配
+                byte[] verifyHeaderBytes;
+                long verifyDataStart;
+                long verifyFileLen;
+                ReadRawHeader(tempPath, out verifyHeaderBytes, out verifyDataStart, out verifyFileLen);
+                JsonObject verifyRoot = FastJson.Parse(Encoding.UTF8.GetString(verifyHeaderBytes)) as JsonObject;
+                List<string> verifyPaths = new List<string>(plan.ExpectedEntryCount + 16);
+                ValidateAndWalkPaths(verifyRoot, "", verifyPaths);
+                if (verifyPaths.Count != plan.ExpectedEntryCount)
+                {
+                    throw new InvalidOperationException("app.asar 头部改写后条目数不一致: " + plan.ExpectedEntryCount + " -> " + verifyPaths.Count);
+                }
+
+                if (File.Exists(plan.AsarPath)) File.Delete(plan.AsarPath);
+                File.Move(tempPath, plan.AsarPath);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+
+            return res;
+        }
+    }
+
+    public static class FastAsarPacker
+    {
+        private sealed class PayloadEntry
+        {
+            public string FullPath;
+            public long Size;
+        }
+
+        private static string ToHex(byte[] hash)
+        {
+            char[] c = new char[hash.Length * 2];
+            const string hex = "0123456789abcdef";
+            for (int i = 0; i < hash.Length; i++)
+            {
+                byte b = hash[i];
+                c[i * 2] = hex[b >> 4];
+                c[i * 2 + 1] = hex[b & 0x0F];
+            }
+            return new string(c);
+        }
+
+        private static void AppendNode(
+            DirectoryInfo dir,
+            StringBuilder headerJson,
+            List<PayloadEntry> entries,
+            ref long offset,
+            int blockSize,
+            byte[] buffer,
+            SHA256 wholeSha,
+            SHA256 blockSha)
+        {
+            FileSystemInfo[] items = dir.GetFileSystemInfos();
+            Array.Sort(items, delegate(FileSystemInfo a, FileSystemInfo b)
+            {
+                return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+            });
+
+            bool first = true;
+            for (int idx = 0; idx < items.Length; idx++)
+            {
+                FileSystemInfo item = items[idx];
+                if (!first) headerJson.Append(',');
+                first = false;
+
+                FastJson.WriteString(headerJson, item.Name);
+
+                DirectoryInfo subDir = item as DirectoryInfo;
+                if (subDir != null)
+                {
+                    headerJson.Append(":{\"files\":{");
+                    AppendNode(subDir, headerJson, entries, ref offset, blockSize, buffer, wholeSha, blockSha);
+                    headerJson.Append("}}");
+                    continue;
+                }
+
+                if ((item.Attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint)
+                {
+                    throw new InvalidOperationException("ASAR 源目录包含不支持的软链接: " + item.FullName);
+                }
+
+                FileInfo fi = (FileInfo)item;
+                long size = fi.Length;
+
+                wholeSha.Initialize();
+                List<string> blocks = new List<string>();
+                using (FileStream fs = File.OpenRead(fi.FullName))
+                {
+                    while (true)
+                    {
+                        int filled = 0;
+                        while (filled < blockSize)
+                        {
+                            int read = fs.Read(buffer, filled, blockSize - filled);
+                            if (read <= 0) break;
+                            filled += read;
+                        }
+                        if (filled <= 0) break;
+                        wholeSha.TransformBlock(buffer, 0, filled, null, 0);
+                        blockSha.Initialize();
+                        blocks.Add(ToHex(blockSha.ComputeHash(buffer, 0, filled)));
+                        if (filled < blockSize) break;
+                    }
+                }
+                wholeSha.TransformFinalBlock(new byte[0], 0, 0);
+                string wholeHex = ToHex(wholeSha.Hash);
+                if (blocks.Count == 0) blocks.Add(wholeHex);
+
+                headerJson.Append(":{\"size\":").Append(size)
+                    .Append(",\"offset\":\"").Append(offset)
+                    .Append("\",\"integrity\":{\"algorithm\":\"SHA256\",\"hash\":\"").Append(wholeHex)
+                    .Append("\",\"blockSize\":").Append(blockSize)
+                    .Append(",\"blocks\":[");
+                for (int b = 0; b < blocks.Count; b++)
+                {
+                    if (b > 0) headerJson.Append(',');
+                    headerJson.Append('"').Append(blocks[b]).Append('"');
+                }
+                headerJson.Append("]}}");
+
+                entries.Add(new PayloadEntry { FullPath = fi.FullName, Size = size });
+                offset += size;
+            }
+        }
+
+        public static void Pack(string sourceDirectory, string destinationPath, int blockSize)
+        {
+            string fullSrc = Path.GetFullPath(sourceDirectory);
+            string fullDst = Path.GetFullPath(destinationPath);
+            string parent = Path.GetDirectoryName(fullDst);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+            StringBuilder headerJson = new StringBuilder(65536);
+            headerJson.Append("{\"files\":{");
+            List<PayloadEntry> entries = new List<PayloadEntry>(5120);
+            long offset = 0;
+            byte[] hashBuffer = new byte[blockSize];
+
+            using (SHA256 wholeSha = SHA256.Create())
+            using (SHA256 blockSha = SHA256.Create())
+            {
+                AppendNode(new DirectoryInfo(fullSrc), headerJson, entries, ref offset, blockSize, hashBuffer, wholeSha, blockSha);
+            }
+            headerJson.Append("}}");
+
+            byte[] headerBytes = Encoding.UTF8.GetBytes(headerJson.ToString());
+            int rawPayloadSize = 4 + headerBytes.Length;
+            int headerPayloadSize = (rawPayloadSize + 3) & ~3;
+            int headerSize = 4 + headerPayloadSize;
+            byte[] headerPickle = new byte[headerSize];
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerPayloadSize), 0, headerPickle, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((int)headerBytes.Length), 0, headerPickle, 4, 4);
+            Buffer.BlockCopy(headerBytes, 0, headerPickle, 8, headerBytes.Length);
+
+            byte[] prefix = new byte[8];
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)4), 0, prefix, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerSize), 0, prefix, 4, 4);
+
+            string tempPath = fullDst + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                byte[] copyBuffer = new byte[131072];
+                using (FileStream outFs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072))
+                {
+                    outFs.Write(prefix, 0, prefix.Length);
+                    outFs.Write(headerPickle, 0, headerPickle.Length);
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        using (FileStream inFs = new FileStream(entries[i].FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 131072))
+                        {
+                            int r;
+                            while ((r = inFs.Read(copyBuffer, 0, copyBuffer.Length)) > 0)
+                            {
+                                outFs.Write(copyBuffer, 0, r);
+                            }
+                        }
+                    }
+                }
+                if (File.Exists(fullDst)) File.Delete(fullDst);
+                File.Move(tempPath, fullDst);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+        }
+    }
+}
+'@
+
+function Initialize-ClaudeZhFastEngine {
+    if ("ClaudeZh.ZeroDiskAsarEngine" -as [type]) {
+        return $true
+    }
+    Add-Type -TypeDefinition $script:ClaudeZhFastEngineSource -ErrorAction Stop | Out-Null
+    return $true
+}
+
+function Disable-ConsoleQuickEdit {
+    try {
+        if ([Console]::IsInputRedirected) { return }
+        [void](Initialize-ClaudeZhFastEngine)
         [ClaudeZh.ConsoleModeHelper]::DisableQuickEdit()
     } catch {}
 }
@@ -109,6 +2845,8 @@ $script:InstallLogPath = $null
 $script:InstallTranscriptStarted = $false
 $script:PreInstallCleanupDone = $false
 $script:SkipFrontendFileBackups = $false
+$script:ClaudeExeIntegrityCache = $null
+$script:LastDesktopShellChanged = 0
 
 if ($OriginalUserSid) { $env:CLAUDE_ZH_ORIGINAL_USER_SID = $OriginalUserSid }
 if ($OriginalUserProfile) { $env:CLAUDE_ZH_ORIGINAL_USER_PROFILE = $OriginalUserProfile }
@@ -1244,11 +3982,8 @@ function Test-AsarFrontendArchive {
     }
 
     try {
-        $parsed = Read-AsarHeaderFromFile $AsarPath
-        $paths = @(Get-AsarEntryPaths $parsed["Header"])
-        $hasI18n = $paths -contains "i18n/en-US.json"
-        $hasBundle = @($paths | Where-Object { $_ -match '(^|/)assets/(?:[^/]+/)?index-[^/]+\.js$' }).Count -gt 0
-        return ($hasI18n -and $hasBundle)
+        [void](Initialize-ClaudeZhFastEngine)
+        return [ClaudeZh.ZeroDiskAsarEngine]::TestAsarFrontendArchive($AsarPath)
     }
     catch {
         return $false
@@ -1665,166 +4400,7 @@ function New-AsarArchive {
         throw "缺少 ASAR 输出路径。"
     }
 
-    if (-not ("ClaudeZh.FastAsarPacker" -as [type])) {
-        Add-Type -TypeDefinition @"
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Security.Cryptography;
-using System.Text;
-
-namespace ClaudeZh {
-    public static class FastAsarPacker {
-        private sealed class PayloadEntry {
-            public string FullPath;
-            public long Size;
-        }
-
-        private static string ToHex(byte[] hash) {
-            char[] c = new char[hash.Length * 2];
-            const string hex = "0123456789abcdef";
-            for (int i = 0; i < hash.Length; i++) {
-                byte b = hash[i];
-                c[i * 2] = hex[b >> 4];
-                c[i * 2 + 1] = hex[b & 0x0F];
-            }
-            return new string(c);
-        }
-
-        private static void AppendNode(
-            DirectoryInfo dir,
-            StringBuilder headerJson,
-            List<PayloadEntry> entries,
-            ref long offset,
-            int blockSize,
-            byte[] buffer,
-            SHA256 wholeSha,
-            SHA256 blockSha) {
-
-            FileSystemInfo[] items = dir.GetFileSystemInfos();
-            Array.Sort(items, delegate(FileSystemInfo a, FileSystemInfo b) {
-                return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
-            });
-
-            bool first = true;
-            for (int idx = 0; idx < items.Length; idx++) {
-                FileSystemInfo item = items[idx];
-                if (!first) headerJson.Append(',');
-                first = false;
-
-                string escaped = item.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
-                headerJson.Append('"').Append(escaped).Append('"');
-
-                DirectoryInfo subDir = item as DirectoryInfo;
-                if (subDir != null) {
-                    headerJson.Append(":{\"files\":{");
-                    AppendNode(subDir, headerJson, entries, ref offset, blockSize, buffer, wholeSha, blockSha);
-                    headerJson.Append("}}");
-                    continue;
-                }
-
-                if ((item.Attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint) {
-                    throw new InvalidOperationException("ASAR 源目录包含不支持的软链接: " + item.FullName);
-                }
-
-                FileInfo fi = (FileInfo)item;
-                long size = fi.Length;
-
-                wholeSha.Initialize();
-                List<string> blocks = new List<string>();
-                using (FileStream fs = File.OpenRead(fi.FullName)) {
-                    while (true) {
-                        int filled = 0;
-                        while (filled < blockSize) {
-                            int read = fs.Read(buffer, filled, blockSize - filled);
-                            if (read <= 0) break;
-                            filled += read;
-                        }
-                        if (filled <= 0) break;
-                        wholeSha.TransformBlock(buffer, 0, filled, null, 0);
-                        blockSha.Initialize();
-                        byte[] blockHash = blockSha.ComputeHash(buffer, 0, filled);
-                        blocks.Add(ToHex(blockHash));
-                        if (filled < blockSize) break;
-                    }
-                }
-                wholeSha.TransformFinalBlock(new byte[0], 0, 0);
-                string wholeHex = ToHex(wholeSha.Hash);
-                if (blocks.Count == 0) blocks.Add(wholeHex);
-
-                headerJson.Append(":{\"size\":").Append(size)
-                    .Append(",\"offset\":\"").Append(offset)
-                    .Append("\",\"integrity\":{\"algorithm\":\"SHA256\",\"hash\":\"").Append(wholeHex)
-                    .Append("\",\"blockSize\":").Append(blockSize)
-                    .Append(",\"blocks\":[");
-                for (int b = 0; b < blocks.Count; b++) {
-                    if (b > 0) headerJson.Append(',');
-                    headerJson.Append('"').Append(blocks[b]).Append('"');
-                }
-                headerJson.Append("]}}");
-
-                entries.Add(new PayloadEntry { FullPath = fi.FullName, Size = size });
-                offset += size;
-            }
-        }
-
-        public static void Pack(string sourceDirectory, string destinationPath, int blockSize) {
-            string fullSrc = Path.GetFullPath(sourceDirectory);
-            string fullDst = Path.GetFullPath(destinationPath);
-            string parent = Path.GetDirectoryName(fullDst);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-
-            StringBuilder headerJson = new StringBuilder(65536);
-            headerJson.Append("{\"files\":{");
-            List<PayloadEntry> entries = new List<PayloadEntry>(5120);
-            long offset = 0;
-            byte[] hashBuffer = new byte[blockSize];
-
-            using (SHA256 wholeSha = SHA256.Create())
-            using (SHA256 blockSha = SHA256.Create()) {
-                AppendNode(new DirectoryInfo(fullSrc), headerJson, entries, ref offset, blockSize, hashBuffer, wholeSha, blockSha);
-            }
-            headerJson.Append("}}");
-
-            byte[] headerBytes = Encoding.UTF8.GetBytes(headerJson.ToString());
-            int rawPayloadSize = 4 + headerBytes.Length;
-            int headerPayloadSize = (rawPayloadSize + 3) & ~3;
-            int headerSize = 4 + headerPayloadSize;
-            byte[] headerPickle = new byte[headerSize];
-            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerPayloadSize), 0, headerPickle, 0, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes((int)headerBytes.Length), 0, headerPickle, 4, 4);
-            Buffer.BlockCopy(headerBytes, 0, headerPickle, 8, headerBytes.Length);
-
-            byte[] prefix = new byte[8];
-            Buffer.BlockCopy(BitConverter.GetBytes((uint)4), 0, prefix, 0, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes((uint)headerSize), 0, prefix, 4, 4);
-
-            string tempPath = fullDst + ".tmp-" + Guid.NewGuid().ToString("N");
-            try {
-                byte[] copyBuffer = new byte[131072];
-                using (FileStream outFs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072)) {
-                    outFs.Write(prefix, 0, prefix.Length);
-                    outFs.Write(headerPickle, 0, headerPickle.Length);
-                    for (int i = 0; i < entries.Count; i++) {
-                        using (FileStream inFs = new FileStream(entries[i].FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 131072)) {
-                            int r;
-                            while ((r = inFs.Read(copyBuffer, 0, copyBuffer.Length)) > 0) {
-                                outFs.Write(copyBuffer, 0, r);
-                            }
-                        }
-                    }
-                }
-                if (File.Exists(fullDst)) File.Delete(fullDst);
-                File.Move(tempPath, fullDst);
-            } finally {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch {}
-            }
-        }
-    }
-}
-"@ -ErrorAction Stop | Out-Null
-    }
-
+    [void](Initialize-ClaudeZhFastEngine)
     [ClaudeZh.FastAsarPacker]::Pack($SourceDirectory, $DestinationPath, $AsarIntegrityBlockSize)
 }
 
@@ -1856,6 +4432,7 @@ function Initialize-FrontendPatchTarget {
     if ($mode -eq "Directory") {
         return [pscustomobject]@{
             Mode = "Directory"
+            ZeroDisk = $false
             ResourcesPath = $ResourcesPath
             Generated = $false
             WorkspacePath = Join-Path $ResourcesPath "ion-dist"
@@ -1867,6 +4444,7 @@ function Initialize-FrontendPatchTarget {
     $asarPath = Join-Path $ResourcesPath "ion-dist.asar"
     $workspacePath = Join-Path $ResourcesPath "ion-dist"
     $markerPath = Join-Path $ResourcesPath ".zh-cn-asar-extracted"
+    # 兼容防线：清理旧版中断残留的带标记临时 ion-dist 目录，遇无标记目录立即拒绝删除并中止。
     if (Test-Path -LiteralPath $workspacePath) {
         if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
             throw "发现未标记的 ion-dist 目录，为避免删除用户文件已停止: $workspacePath"
@@ -1876,33 +4454,103 @@ function Initialize-FrontendPatchTarget {
     Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
 
     Backup-ModifiedFile $ResourcesPath $asarPath
-    try {
-        Expand-AsarArchive $asarPath $workspacePath
-        [IO.File]::WriteAllText($markerPath, $asarPath, $Utf8NoBom)
-    }
-    catch {
-        Remove-GeneratedFrontendWorkspace $ResourcesPath $workspacePath
-        Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
-        throw
-    }
 
     $script:SkipFrontendFileBackups = $true
-    Write-Host "  ion-dist.asar 已解包到临时工作目录" -ForegroundColor DarkGray
-    Write-InstallElapsed "解包 ion-dist.asar"
+    Write-Host "  已启用零落盘流式差量模式修补 ion-dist.asar（跳过解包碎文件到磁盘）" -ForegroundColor DarkGray
+    Write-InstallElapsed "准备 ion-dist.asar 零落盘修补"
     return [pscustomobject]@{
         Mode = "Asar"
+        ZeroDisk = $true
         ResourcesPath = $ResourcesPath
-        Generated = $true
+        Generated = $false
         WorkspacePath = $workspacePath
         AsarPath = $asarPath
         MarkerPath = $markerPath
     }
 }
 
+function Invoke-ZeroDiskFrontendPatch {
+    param(
+        $Target,
+        [hashtable]$Pack,
+        [string]$Lang
+    )
+
+    [void](Initialize-ClaudeZhFastEngine)
+
+    # 先将桌面主进程词库落盘至 resources\<Lang>.json（供壳层补丁与卸载检测使用，不可遗漏）
+    Copy-Item $Pack["Desktop"] (Join-Path $Target.ResourcesPath "$Lang.json") -Force
+    Write-Host "  installed resources/$Lang.json" -ForegroundColor Green
+
+    $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+    $projectDir = Split-Path -Parent $scriptDir
+    $localizedDynamic = Join-Path $projectDir "resources\dynamic-$Lang.json"
+
+    $slashConfig = Get-SlashCommandGlossConfig $Lang
+    $slashKeys = [string[]]@($slashConfig.Labels.PSObject.Properties.Name)
+    [array]::Sort($slashKeys, [StringComparer]::Ordinal)
+    $orderedLabels = [ordered]@{}
+    foreach ($k in $slashKeys) { $orderedLabels[$k] = $slashConfig.Labels.PSObject.Properties[$k].Value }
+    $encodedLabels = ConvertTo-Json -InputObject $orderedLabels -Compress -Depth 3
+    $encodedLabels = $encodedLabels.Replace([string][char]0x2028, ([string][char]92 + 'u2028')).Replace([string][char]0x2029, ([string][char]92 + 'u2029'))
+
+    $workers = [Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, 12))
+    Write-Host "  [进度] 正在内存流水线修补 ion-dist.asar（$workers 线程 Aho-Corasick 零漂移引擎）..." -ForegroundColor DarkGray
+
+    $res = [ClaudeZh.ZeroDiskAsarEngine]::PatchIonDistAsar(
+        $Target.AsarPath,
+        $Lang,
+        $BaseLanguageList,
+        $LanguageListPattern,
+        $Pack["Frontend"],
+        $Pack["Statsig"],
+        $localizedDynamic,
+        $Pack["FrontendHardcoded"],
+        [string]$slashConfig.Profile.marker,
+        [string]$slashConfig.Profile.module_pattern,
+        [string]$slashConfig.Profile.anchor_pattern,
+        [string]$slashConfig.Profile.replacement,
+        [string]$slashConfig.Profile.suffix,
+        $encodedLabels,
+        $AsarIntegrityBlockSize,
+        $workers
+    )
+
+    Write-Host "  installed ion-dist/i18n/$Lang.json" -ForegroundColor Green
+    Write-Host "  installed ion-dist/i18n/statsig/$Lang.json" -ForegroundColor Green
+    if ($res.DynamicInstalled) {
+        Write-Host "  installed ion-dist/i18n/dynamic/$Lang.json" -ForegroundColor Green
+    }
+    Write-Host "  语言白名单注册：更新 $($res.RegisterChanged) 个文件，已注册 $($res.RegisterAlready) 个文件（共扫描 $($res.TotalJsFiles) 个前端脚本）" -ForegroundColor Green
+    Write-Host "  patched hardcoded frontend strings: $($res.HardcodedReplacements) replacements in $($res.HardcodedFiles) files" -ForegroundColor Green
+    if ($res.SlashStatus -eq "updated") {
+        Write-Host "  patched bilingual slash command menu (${Lang}): $($res.SlashFileName)" -ForegroundColor Green
+    } elseif ($res.SlashStatus -eq "already") {
+        Write-Host "  slash command gloss already installed: $($res.SlashFileName)" -ForegroundColor DarkGray
+    } elseif ($res.SlashWarning) {
+        Write-Host "  [WARNING] Slash command gloss skipped: $($res.SlashWarning)" -ForegroundColor DarkYellow
+    }
+    if ($res.DisplayNamesPatched -gt 0) {
+        Write-Host "  patched language display names: $($res.DisplayNamesPatched) files" -ForegroundColor Green
+    } elseif ($res.DisplayNamesAlready -gt 0) {
+        Write-Host "  no language display name changes needed" -ForegroundColor Green
+    }
+    if ($res.MergeWarning) {
+        Write-Host "  [提示] 词库不是有效 JSON，跳过中英合并: $($res.MergeWarning)" -ForegroundColor DarkYellow
+    } elseif ($res.MergedLocaleEntries -gt 0) {
+        Write-Host "  ion-dist.asar 已把 $Lang 词库覆盖进 i18n/en-US.json（$($res.MergedLocaleEntries) 条）" -ForegroundColor Green
+    }
+    Write-Host ("  ion-dist.asar 已零落盘差量更新（原样复用 {0} 个未改动文件 / {1}，合并 {2} 个连续流式拷贝段）" -f $res.ReusedUnchangedEntries, (Format-ByteSize $res.ReusedUnchangedBytes), $res.MergedCopySegments) -ForegroundColor Green
+    Write-InstallElapsed "零落盘差量修补并校验 ion-dist.asar"
+}
+
 function Complete-FrontendPatchTarget {
     param($Target)
 
     if ($null -eq $Target -or $Target.Mode -ne "Asar") {
+        return
+    }
+    if ($Target.ZeroDisk) {
         return
     }
     if (-not (Test-Path -LiteralPath $Target.WorkspacePath -PathType Container)) {
@@ -1990,8 +4638,9 @@ function Get-Sha256Hex {
 function Get-AsarHeaderHash {
     param([string]$AsarPath)
 
-    $parsed = Read-AsarHeaderFromFile $AsarPath
-    return Get-Sha256Hex ([System.Text.Encoding]::UTF8.GetBytes($parsed["HeaderString"]))
+    Require-File $AsarPath
+    [void](Initialize-ClaudeZhFastEngine)
+    return [ClaudeZh.ZeroDiskAsarEngine]::GetAsarHeaderHash($AsarPath)
 }
 
 function Get-ClaudeExePathFromResources {
@@ -2048,104 +4697,203 @@ function Find-ClaudeExeIntegrityHashOffset {
         [string]$AsarName
     )
 
-    # 流式滑动窗口扫描（1MB 缓冲），避免把 238MB+ 的 Claude.exe 反复 ReadAllText 转成 476MB UTF-16 字符串撑爆 LOH。
-    $bs = [string][char]92
-    $fw = [string][char]47
-    $tail = '","alg":"SHA256","value":"'
-    $candidates = @(
-        ('{"file":"resources' + $bs + $bs + $AsarName + $tail),
-        ('resources' + $bs + $bs + $AsarName + $tail),
-        ('{"file":"resources' + $fw + $AsarName + $tail),
-        ('resources' + $fw + $AsarName + $tail),
-        ('resources' + $bs + $AsarName + $tail)
-    )
-    $patterns = [System.Collections.Generic.List[byte[]]]::new()
-    $maxLen = 0
-    foreach ($cand in $candidates) {
-        $patBytes = [System.Text.Encoding]::ASCII.GetBytes($cand)
-        $patterns.Add($patBytes)
-        if ($patBytes.Length -gt $maxLen) { $maxLen = $patBytes.Length }
+    # 高速 Boyer-Moore-Horspool 单遍流式扫描（4MB 滑动窗口 + 跨块重叠无缝衔接）。
+    # 正常安装流程直接复用顶层单次编译的 ClaudeZh.ExeIntegrityScanner；
+    # 若被外部回归测试通过 AST 孤立提取单独调用，则在此自包含按需加载精简等价类型。
+    if (-not ("ClaudeZh.ExeIntegrityScanner" -as [type])) {
+        if (Get-Command Initialize-ClaudeZhFastEngine -ErrorAction SilentlyContinue) {
+            [void](Initialize-ClaudeZhFastEngine)
+        }
     }
-    $hitCounts = [int[]]::new($patterns.Count)
-    $firstOffsets = [int64[]]::new($patterns.Count)
-    for ($i = 0; $i -lt $patterns.Count; $i++) { $firstOffsets[$i] = -1 }
+    if (-not ("ClaudeZh.ExeIntegrityScanner" -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
 
-    $chunkSize = 1048576
-    $overlap = $maxLen - 1
-    $buffer = [byte[]]::new($chunkSize + $overlap)
-    $stream = [System.IO.File]::Open($ExePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-    try {
-        $carry = 0
-        $basePos = [int64]0
-        while ($true) {
-            $read = $stream.Read($buffer, $carry, $chunkSize)
-            if ($read -le 0) { break }
-            $total = $carry + $read
-            for ($pIdx = 0; $pIdx -lt $patterns.Count; $pIdx++) {
-                if ($hitCounts[$pIdx] -ge 2) { continue }
-                $pat = $patterns[$pIdx]
-                $searchFrom = 0
-                while ($searchFrom -le ($total - $pat.Length)) {
-                    $found = [Array]::IndexOf($buffer, $pat[0], $searchFrom, $total - $pat.Length - $searchFrom + 1)
-                    if ($found -lt 0) { break }
-                    $matched = $true
-                    for ($k = 1; $k -lt $pat.Length; $k++) {
-                        if ($buffer[$found + $k] -ne $pat[$k]) { $matched = $false; break }
-                    }
-                    if ($matched) {
-                        $absPos = $basePos - $carry + $found
-                        if ($hitCounts[$pIdx] -eq 0 -or $absPos -ne $firstOffsets[$pIdx]) {
-                            if ($hitCounts[$pIdx] -eq 0) { $firstOffsets[$pIdx] = $absPos }
-                            $hitCounts[$pIdx]++
-                            if ($hitCounts[$pIdx] -ge 2) { break }
-                        }
-                    }
-                    $searchFrom = $found + 1
+namespace ClaudeZh
+{
+    public static class ExeIntegrityScanner
+    {
+        private static readonly byte[] CommonTail = Encoding.ASCII.GetBytes("\",\"alg\":\"SHA256\",\"value\":\"");
+        private static readonly int[] TailSkip = BuildBmhSkip(CommonTail);
+
+        private static int[] BuildBmhSkip(byte[] pattern)
+        {
+            int[] skip = new int[256];
+            int len = pattern.Length;
+            for (int i = 0; i < 256; i++) skip[i] = len;
+            for (int i = 0; i < len - 1; i++) skip[pattern[i]] = len - 1 - i;
+            return skip;
+        }
+
+        private static byte[][] BuildCandidatePrefixes(string asarName)
+        {
+            string bs = "\\";
+            string fw = "/";
+            return new byte[][]
+            {
+                Encoding.ASCII.GetBytes("{\"file\":\"resources" + bs + bs + asarName),
+                Encoding.ASCII.GetBytes("resources" + bs + bs + asarName),
+                Encoding.ASCII.GetBytes("{\"file\":\"resources" + fw + asarName),
+                Encoding.ASCII.GetBytes("resources" + fw + asarName),
+                Encoding.ASCII.GetBytes("resources" + bs + asarName)
+            };
+        }
+
+        private static bool MatchBackward(byte[] buf, int endPos, byte[] prefix)
+        {
+            int start = endPos - prefix.Length;
+            if (start < 0) return false;
+            for (int i = 0; i < prefix.Length; i++)
+            {
+                if (buf[start + i] != prefix[i]) return false;
+            }
+            return true;
+        }
+
+        public static long[] FindHashOffsets(string exePath, string[] asarNames)
+        {
+            int targetCount = asarNames.Length;
+            byte[][][] prefixes = new byte[targetCount][][];
+            int maxPrefixLen = 0;
+            for (int t = 0; t < targetCount; t++)
+            {
+                prefixes[t] = BuildCandidatePrefixes(asarNames[t]);
+                for (int c = 0; c < prefixes[t].Length; c++)
+                {
+                    if (prefixes[t][c].Length > maxPrefixLen) maxPrefixLen = prefixes[t][c].Length;
                 }
             }
-            if ($total -gt $overlap) {
-                [Buffer]::BlockCopy($buffer, $total - $overlap, $buffer, 0, $overlap)
-                $carry = $overlap
-            } else {
-                $carry = $total
+            int tailLen = CommonTail.Length;
+            int tailLast = tailLen - 1;
+            int maxPatLen = maxPrefixLen + tailLen;
+            int[,] hitCounts = new int[targetCount, 5];
+            long[,] firstOffsets = new long[targetCount, 5];
+            for (int t = 0; t < targetCount; t++)
+                for (int c = 0; c < 5; c++) firstOffsets[t, c] = -1L;
+
+            const int chunkSize = 4 * 1024 * 1024;
+            int overlap = maxPatLen - 1;
+            byte[] buffer = new byte[chunkSize + overlap];
+
+            using (FileStream fs = File.Open(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                int carry = 0;
+                long basePos = 0L;
+                while (true)
+                {
+                    int read = fs.Read(buffer, carry, chunkSize);
+                    if (read <= 0) break;
+                    int total = carry + read;
+                    long blockFileOffset = basePos - carry;
+                    int pos = 0;
+                    int limit = total - tailLen;
+                    while (pos <= limit)
+                    {
+                        int k = tailLast;
+                        while (k >= 0 && buffer[pos + k] == CommonTail[k]) k--;
+                        if (k < 0)
+                        {
+                            for (int t = 0; t < targetCount; t++)
+                            {
+                                byte[][] cands = prefixes[t];
+                                for (int c = 0; c < cands.Length; c++)
+                                {
+                                    if (hitCounts[t, c] >= 2) continue;
+                                    byte[] pref = cands[c];
+                                    if (MatchBackward(buffer, pos, pref))
+                                    {
+                                        long absStart = blockFileOffset + (pos - pref.Length);
+                                        if (hitCounts[t, c] == 0 || absStart != firstOffsets[t, c])
+                                        {
+                                            if (hitCounts[t, c] == 0) firstOffsets[t, c] = absStart;
+                                            hitCounts[t, c]++;
+                                        }
+                                    }
+                                }
+                            }
+                            pos += 1;
+                        }
+                        else
+                        {
+                            pos += TailSkip[buffer[pos + tailLast]];
+                        }
+                    }
+                    if (total > overlap)
+                    {
+                        Buffer.BlockCopy(buffer, total - overlap, buffer, 0, overlap);
+                        carry = overlap;
+                    }
+                    else
+                    {
+                        carry = total;
+                    }
+                    basePos += read;
+                }
             }
-            $basePos += $read
+
+            long[] results = new long[targetCount];
+            for (int t = 0; t < targetCount; t++)
+            {
+                long found = -1L;
+                for (int c = 0; c < 5; c++)
+                {
+                    if (hitCounts[t, c] == 0) continue;
+                    if (hitCounts[t, c] > 1)
+                        throw new InvalidOperationException("Could not find a unique Claude.exe " + asarNames[t] + " integrity marker. Claude bundle format may have changed.");
+                    found = firstOffsets[t, c] + prefixes[t][c].Length + tailLen;
+                    break;
+                }
+                if (found < 0)
+                    throw new InvalidOperationException("Could not find Claude.exe " + asarNames[t] + " integrity marker. Claude bundle format may have changed.");
+                results[t] = found;
+            }
+            return results;
         }
-    } finally {
-        $stream.Dispose()
+
+        public static long FindHashOffset(string exePath, string asarName)
+        {
+            return FindHashOffsets(exePath, new string[] { asarName })[0];
+        }
+    }
+}
+'@ -ErrorAction Stop | Out-Null
     }
 
-    for ($pIdx = 0; $pIdx -lt $patterns.Count; $pIdx++) {
-        if ($hitCounts[$pIdx] -eq 0) { continue }
-        if ($hitCounts[$pIdx] -gt 1) {
-            throw "Could not find a unique Claude.exe $AsarName integrity marker. Claude bundle format may have changed."
-        }
-        return ($firstOffsets[$pIdx] + $patterns[$pIdx].Length)
-    }
-
-    throw "Could not find Claude.exe $AsarName integrity marker. Claude bundle format may have changed."
+    return [ClaudeZh.ExeIntegrityScanner]::FindHashOffset($ExePath, $AsarName)
 }
 
 function Assert-ClaudeExeIntegrityMarkers {
     param([string]$ResourcesPath)
 
     # 4.4212 曾出现「asar 已改完、Claude.exe 哈希却写不回去」的半坏状态。
-    # 真正写入前先只读校验所有目标的标记，格式不兼容时零副作用地快速失败。
+    # 真正写入前先只读校验所有目标的标记并缓存双偏移，格式不兼容时零副作用地快速失败。
     $exePath = Get-ClaudeExePathFromResources $ResourcesPath
     $exeInfo = Get-Item -LiteralPath $exePath
-    $targets = @("app.asar", "ion-dist.asar") | Where-Object {
+    $targets = @(@("app.asar", "ion-dist.asar") | Where-Object {
         Test-Path -LiteralPath (Join-Path $ResourcesPath $_) -PathType Leaf
-    }
+    })
     if ($targets.Count -eq 0) {
         return
     }
 
-    Write-Host "  [进度] 正在校验 Claude.exe 完整性标记..." -ForegroundColor DarkGray
-    foreach ($asarName in $targets) {
-        $hashOffset = Find-ClaudeExeIntegrityHashOffset -ExePath $exePath -AsarName $asarName
+    Write-Host "  [进度] 正在单遍校验 Claude.exe 完整性标记..." -ForegroundColor DarkGray
+    [void](Initialize-ClaudeZhFastEngine)
+    $offsets = [ClaudeZh.ExeIntegrityScanner]::FindHashOffsets($exePath, [string[]]$targets)
+    $cacheMap = @{}
+    for ($i = 0; $i -lt $targets.Count; $i++) {
+        $asarName = $targets[$i]
+        $hashOffset = [int64]$offsets[$i]
         if (($hashOffset + 64) -gt $exeInfo.Length) {
             throw "Claude.exe $asarName integrity marker has invalid bounds."
         }
+        $cacheMap[$asarName] = $hashOffset
+    }
+    $script:ClaudeExeIntegrityCache = @{
+        ExePath = $exePath
+        ExeLength = [int64]$exeInfo.Length
+        Offsets = $cacheMap
     }
 }
 
@@ -2153,27 +4901,11 @@ function Assert-ClaudeExeIntegrityMarkers {
 function Merge-LocaleJson {
     param([string]$TargetJson, [string]$OverrideJson)
 
-    $target = $TargetJson | ConvertFrom-Json
-    $override = $OverrideJson | ConvertFrom-Json
-
-    $changed = 0
-    foreach ($property in $override.PSObject.Properties) {
-        if ($property.Value -isnot [string]) { continue }
-        $existing = $target.PSObject.Properties[$property.Name]
-        if ($null -ne $existing) {
-            if ([string]$existing.Value -ne $property.Value) {
-                $existing.Value = $property.Value
-                $changed++
-            }
-            continue
-        }
-        Add-Member -InputObject $target -NotePropertyName $property.Name -NotePropertyValue $property.Value
-        $changed++
-    }
-
+    [void](Initialize-ClaudeZhFastEngine)
+    $merged = [ClaudeZh.LocaleMerger]::Merge($TargetJson, $OverrideJson)
     return [pscustomobject]@{
-        Changed = $changed
-        Json = ($target | ConvertTo-Json -Depth 4 -Compress)
+        Changed = $merged.Changed
+        Json = $merged.Json
     }
 }
 
@@ -2210,13 +4942,16 @@ function Merge-LocaleOverride {
 function Patch-DesktopShellLocale {
     param(
         [string]$ResourcesPath,
-        [string]$Lang
+        [string]$Lang,
+        [switch]$DeferIntegritySync
     )
+
+    $script:LastDesktopShellChanged = 0
 
     # Claude 4.29+ 的主进程界面（原生菜单栏、任务栏右键菜单）只从 app.asar 内的
     # resources/i18n 词库取文案，但语言白名单不含中文、渲染进程还会把 locale 写回
     # en-US，所以仅补一份 <Lang>.json 不会生效。app.asar 是主进程包，真实安装里含
-    # unpacked / executable 条目，解包重打包会破坏主进程，因此这里就地改写头部与 payload。
+    # unpacked / executable / 共享偏移条目，解包重打包会破坏主进程，因此这里单遍差量改写头部与 payload。
     $asarPath = Join-Path $ResourcesPath "app.asar"
     if (-not (Test-Path -LiteralPath $asarPath -PathType Leaf)) {
         Write-Host "  [提示] 未找到 app.asar，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
@@ -2229,43 +4964,42 @@ function Patch-DesktopShellLocale {
         return
     }
 
-    $parsed = Read-AsarHeaderFromFile $asarPath
-    $entryPaths = @(Get-AsarEntryPaths $parsed["Header"])
     $basePath = "resources/i18n/en-US.json"
-    if ($entryPaths -notcontains $basePath) {
-        Write-Host "  [提示] app.asar 内未找到 $basePath，当前版本可能不读取壳层词库，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
-        return
-    }
-
-    try {
-        $targetJson = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes $asarPath $parsed $basePath))
-        $merged = Merge-LocaleJson $targetJson ([IO.File]::ReadAllText($desktopPack, [Text.Encoding]::UTF8))
-    }
-    catch {
-        Write-Host "  [提示] 词库不是有效 JSON，跳过主进程菜单汉化: $($_.Exception.Message)" -ForegroundColor DarkYellow
+    [void](Initialize-ClaudeZhFastEngine)
+    $plan = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch($asarPath, $desktopPack, $Lang)
+    if ($plan.Skipped) {
+        if ($plan.SkipReason -eq "missing_base") {
+            Write-Host "  [提示] app.asar 内未找到 $basePath，当前版本可能不读取壳层词库，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
+        }
+        else {
+            Write-Host "  [提示] 词库不是有效 JSON，跳过主进程菜单汉化: $($plan.SkipError)" -ForegroundColor DarkYellow
+        }
         return
     }
 
     $changed = 0
-    if ($merged.Changed -gt 0) {
-        Set-AsarEntryContent -AsarPath $asarPath -ResourcesPath $ResourcesPath -EntryPath $basePath -Content ([Text.Encoding]::UTF8.GetBytes($merged.Json))
-        $changed = $merged.Changed
-        Write-Host "  app.asar 已把 $Lang 词库覆盖进 $basePath（$changed 条）" -ForegroundColor Green
+    if ($plan.NeedsWrite) {
+        Backup-ModifiedFile $ResourcesPath $asarPath
+        $res = [ClaudeZh.ZeroDiskAsarEngine]::CommitDesktopShellPatch($plan, $AsarIntegrityBlockSize)
+        if ($res.MergedCount -gt 0) {
+            $changed = $res.MergedCount
+            Write-Host "  app.asar 已把 $Lang 词库覆盖进 $basePath（$changed 条）" -ForegroundColor Green
+        }
+        else {
+            Write-Host "  app.asar 的 $basePath 已是最新中文词库" -ForegroundColor Green
+        }
+        if ($res.AddedLocale) {
+            Write-Host "  app.asar 已补入主进程词库 resources/i18n/$Lang.json" -ForegroundColor Green
+            $changed = $changed + 1
+        }
+        Write-InstallElapsed "单遍差量更新 app.asar"
     }
     else {
         Write-Host "  app.asar 的 $basePath 已是最新中文词库" -ForegroundColor Green
     }
 
-    $localePath = "resources/i18n/$Lang.json"
-    if ($entryPaths -notcontains $localePath) {
-        $localeBytes = [IO.File]::ReadAllBytes($desktopPack)
-        if (Add-AsarEntryContent -AsarPath $asarPath -ResourcesPath $ResourcesPath -EntryPath $localePath -Content $localeBytes) {
-            Write-Host "  app.asar 已补入主进程词库 $localePath" -ForegroundColor Green
-            $changed = $changed + 1
-        }
-    }
-
-    if ($changed -gt 0) {
+    $script:LastDesktopShellChanged = $changed
+    if ($changed -gt 0 -and -not $DeferIntegritySync) {
         # app.asar 头部变了，Claude.exe 内嵌的 ASAR 头哈希必须同步，否则应用校验失败。
         Sync-ClaudeExeAsarIntegrity $ResourcesPath
     }
@@ -2276,30 +5010,64 @@ function Sync-ClaudeExeAsarIntegrity {
     param([string]$ResourcesPath)
 
     $exePath = Get-ClaudeExePathFromResources $ResourcesPath
-    $targets = @("app.asar", "ion-dist.asar") | Where-Object {
+    $targets = @(@("app.asar", "ion-dist.asar") | Where-Object {
         Test-Path -LiteralPath (Join-Path $ResourcesPath $_) -PathType Leaf
+    })
+    if ($targets.Count -eq 0) {
+        return
     }
+
+    [void](Initialize-ClaudeZhFastEngine)
     $exeInfo = Get-Item -LiteralPath $exePath
-    Write-Host "  [进度] 正在读取 Claude.exe ($(Format-ByteSize $exeInfo.Length)) 用于定位完整性标记..." -ForegroundColor DarkGray
+    Write-Host "  [进度] 正在同步 Claude.exe ($(Format-ByteSize $exeInfo.Length)) ASAR 完整性哈希..." -ForegroundColor DarkGray
+
+    # 优先复用 Assert-ClaudeExeIntegrityMarkers 缓存的偏移并定点复验；未命中缓存时一次性单遍扫描补齐。
+    $resolvedOffsets = @{}
+    $needScan = New-Object System.Collections.Generic.List[string]
+    $cacheValid = ($null -ne $script:ClaudeExeIntegrityCache) -and
+        ([string]::Equals([string]$script:ClaudeExeIntegrityCache.ExePath, $exePath, [StringComparison]::OrdinalIgnoreCase)) -and
+        ([int64]$script:ClaudeExeIntegrityCache.ExeLength -eq [int64]$exeInfo.Length)
 
     foreach ($asarName in $targets) {
-        $asarPath = Join-Path $ResourcesPath $asarName
-        Write-Host "  [进度] 正在计算 $asarName header hash..." -ForegroundColor DarkGray
-        $headerHash = Get-AsarHeaderHash $asarPath
-        $hashOffset = Find-ClaudeExeIntegrityHashOffset -ExePath $exePath -AsarName $asarName
-        if (($hashOffset + 64) -gt $exeInfo.Length) {
-            throw "Claude.exe $asarName integrity marker has invalid bounds."
+        if ($cacheValid -and $script:ClaudeExeIntegrityCache.Offsets.ContainsKey($asarName)) {
+            $cachedOffset = [int64]$script:ClaudeExeIntegrityCache.Offsets[$asarName]
+            if ([ClaudeZh.ExeIntegrityScanner]::VerifyCachedOffset($exePath, $cachedOffset, $asarName)) {
+                $resolvedOffsets[$asarName] = $cachedOffset
+                continue
+            }
         }
+        $needScan.Add($asarName)
+    }
 
-        $stream = [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)
-        try {
+    if ($needScan.Count -gt 0) {
+        $scanned = [ClaudeZh.ExeIntegrityScanner]::FindHashOffsets($exePath, $needScan.ToArray())
+        for ($i = 0; $i -lt $needScan.Count; $i++) {
+            $resolvedOffsets[$needScan[$i]] = [int64]$scanned[$i]
+        }
+        $script:ClaudeExeIntegrityCache = @{
+            ExePath = $exePath
+            ExeLength = [int64]$exeInfo.Length
+            Offsets = $resolvedOffsets.Clone()
+        }
+    }
+
+    # 先只读检查需要改写的目标，若任一目标需要更新再先备份后定点写回，避免 Copy-Item 共享冲突。
+    $pendingWrites = New-Object System.Collections.Generic.List[object]
+    $readStream = [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        foreach ($asarName in $targets) {
+            $asarPath = Join-Path $ResourcesPath $asarName
+            $headerHash = Get-AsarHeaderHash $asarPath
+            $hashOffset = [int64]$resolvedOffsets[$asarName]
+            if (($hashOffset + 64) -gt $exeInfo.Length) {
+                throw "Claude.exe $asarName integrity marker has invalid bounds."
+            }
             $hashBytes = [byte[]]::new(64)
-            $stream.Seek([int64]$hashOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
-            if ($stream.Read($hashBytes, 0, $hashBytes.Length) -ne $hashBytes.Length) {
+            $readStream.Seek($hashOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            if ($readStream.Read($hashBytes, 0, $hashBytes.Length) -ne $hashBytes.Length) {
                 throw "Claude.exe $asarName integrity marker has invalid bounds."
             }
             $currentHash = [System.Text.Encoding]::ASCII.GetString($hashBytes)
-
             if ($currentHash -eq $headerHash) {
                 Write-Host "  Claude.exe $asarName integrity already matches" -ForegroundColor Green
                 continue
@@ -2307,18 +5075,37 @@ function Sync-ClaudeExeAsarIntegrity {
             if ($currentHash -notmatch '^[0-9a-fA-F]{64}$') {
                 throw "Claude.exe $asarName integrity value is not a SHA256 hex string."
             }
-
-            Backup-AppFile $ResourcesPath $exePath
-            Write-Host "  [进度] 正在定点写回 Claude.exe 中 $asarName 的完整性哈希（64 bytes）..." -ForegroundColor DarkGray
-            $newHashBytes = [System.Text.Encoding]::ASCII.GetBytes($headerHash)
-            $stream.Seek([int64]$hashOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
-            $stream.Write($newHashBytes, 0, $newHashBytes.Length)
+            $pendingWrites.Add([pscustomobject]@{
+                AsarName = $asarName
+                HashOffset = $hashOffset
+                CurrentHash = $currentHash
+                HeaderHash = $headerHash
+            })
         }
-        finally {
-            $stream.Dispose()
-        }
-        Write-Host "  updated Claude.exe $asarName integrity: $currentHash -> $headerHash" -ForegroundColor Green
     }
+    finally {
+        $readStream.Dispose()
+    }
+
+    if ($pendingWrites.Count -eq 0) {
+        return
+    }
+
+    Backup-AppFile $ResourcesPath $exePath
+    $writeStream = [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)
+    try {
+        foreach ($item in $pendingWrites) {
+            Write-Host "  [进度] 正在定点写回 Claude.exe 中 $($item.AsarName) 的完整性哈希（64 bytes）..." -ForegroundColor DarkGray
+            $newHashBytes = [System.Text.Encoding]::ASCII.GetBytes($item.HeaderHash)
+            $writeStream.Seek([int64]$item.HashOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $writeStream.Write($newHashBytes, 0, $newHashBytes.Length)
+            Write-Host "  updated Claude.exe $($item.AsarName) integrity: $($item.CurrentHash) -> $($item.HeaderHash)" -ForegroundColor Green
+        }
+    }
+    finally {
+        $writeStream.Dispose()
+    }
+    Write-InstallElapsed "同步 Claude.exe 完整性哈希"
 }
 
 function Find-GoPclntabOffset {
@@ -2635,12 +5422,11 @@ function Get-FrontendJsFilesContaining {
         $keep = [Math]::Max($keep, $needle.Length - 1)
     }
     $matched = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $buffer = [char[]]::new(1024 * 1024)
     foreach ($file in $jsFiles) {
-        # StreamReader preserves UTF-8 characters split across reads. Keep enough
-        # overlap for the longest needle, rather than imposing a fixed limit.
+        # 跨文件复用 2MB 字符缓冲，彻底避免在 7,500+ 文件循环内反复分配大对象堆垃圾。
         $reader = [System.IO.StreamReader]::new($file.FullName, [System.Text.Encoding]::UTF8)
         try {
-            $buffer = [char[]]::new(1024 * 1024)
             $carry = ""
             while (($read = $reader.Read($buffer, 0, $buffer.Length)) -gt 0) {
                 $chunk = $carry + [string]::new($buffer, 0, $read)
@@ -2814,15 +5600,8 @@ function Get-FrontendHardcodedReplacements {
     $path = Join-Path $projectDir "resources\frontend-hardcoded-$Language.json"
     Require-File $path
 
-    $items = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
-    $replacements = @()
-    foreach ($item in $items) {
-        if ($item.Count -ne 2) {
-            throw "无效的前端硬编码替换项: $path"
-        }
-        $replacements += ,@([string]$item[0], [string]$item[1])
-    }
-    return @($replacements | Sort-Object -Property @{ Expression = { $_[0].Length }; Descending = $true })
+    [void](Initialize-ClaudeZhFastEngine)
+    return [ClaudeZh.AhoCorasickPatcher]::LoadSortedPairsFromJsonFile($path)
 }
 
 function Test-PlainUiTextReplacement {
@@ -2954,116 +5733,6 @@ function Replace-FrontendHardcodedText {
 
 
 
-$script:FrontendPatcherCSharp = @'
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
-
-namespace ClaudeZhPatch
-{
-    public static class FrontendPatcher
-    {
-        static readonly Regex StructuralContextRe = new Regex(
-            "(?<![A-Za-z0-9_$-])(?:as|component|displayName|glyph|[\\w$-]*[Ii]con(?:Name)?|name|role|type)\\s*[:=]\\s*(?:(?:(?:(?:[^?:\\\"'`,;{}]|\\\"[^\\\"]{0,60}\\\"|'[^']{0,60}'|`[^`]{0,60}`){1,120}?)\\?\\??\\s*(?:\\\"[^\\\"]{0,80}\\\"|'[^']{0,80}'|`[^`]{0,80}`)\\s*:\\s*)*)(?:(?:(?:[^?:\\\"'`,;{}]|\\\"[^\\\"]{0,60}\\\"|'[^']{0,60}'|`[^`]{0,60}`){1,120}?)(?:\\?\\??)?\\s*)?(?:=\\s*)?$");
-
-        static readonly Regex StructuralAliasContextRe = new Regex(
-            "(?<![A-Za-z0-9_$-])[\\w$-]*[Ii]con(?:Name)?\\s*:\\s*(?<alias>[A-Za-z0-9_$]+)\\b.*?(?:=\\s*\\k<alias>\\s*===\\s*void 0\\s*\\?\\s*|=\\s*\\k<alias>\\s*!==\\s*void 0\\s*\\?\\s*\\k<alias>\\s*:\\s*|(?<![A-Za-z0-9_$-])\\k<alias>\\s*\\?\\?\\s*)$");
-
-        static bool IsStructuralJsLiteralContext(string text, int literalStart)
-        {
-            int prefixStart = Math.Max(0, literalStart - 160);
-            string prefix = text.Substring(prefixStart, literalStart - prefixStart);
-            if (StructuralAliasContextRe.IsMatch(prefix))
-            {
-                return true;
-            }
-            string shortPrefix = prefix.Length > 96 ? prefix.Substring(prefix.Length - 96) : prefix;
-            return StructuralContextRe.IsMatch(shortPrefix);
-        }
-
-        static int CountOrdinal(string text, string source)
-        {
-            int occurrences = 0;
-            int index = text.IndexOf(source, StringComparison.Ordinal);
-            while (index >= 0)
-            {
-                occurrences++;
-                index = text.IndexOf(source, index + source.Length, StringComparison.Ordinal);
-            }
-            return occurrences;
-        }
-
-        // rules 行结构: [Regex(plain 规则, 直接替换规则为 null), source, target]，顺序与词表一致。
-        // 纯计算：不读盘之外不做任何副作用，变更后的内容写入 outputContents[i]，由调用方备份并写盘。
-        // 返回每个文件的替换计数（未变更为 0）。
-        public static int[] PatchFiles(string[] filePaths, object[][] rules, int maxWorkers, string[] outputContents)
-        {
-            int total = filePaths.Length;
-            int scanned = 0;
-            int[] counts = new int[total];
-            Parallel.For(0, total, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxWorkers) }, delegate(int i)
-            {
-                string filePath = filePaths[i];
-                string text = File.ReadAllText(filePath, Encoding.UTF8);
-                string patched = text;
-                int count = 0;
-                for (int r = 0; r < rules.Length; r++)
-                {
-                    object[] rule = rules[r];
-                    string source = (string)rule[1];
-                    if (!patched.Contains(source))
-                    {
-                        continue;
-                    }
-                    Regex regex = (Regex)rule[0];
-                    string target = (string)rule[2];
-                    if (regex != null)
-                    {
-                        string current = patched;
-                        int localCount = 0;
-                        patched = regex.Replace(current, delegate(Match m)
-                        {
-                            if (IsStructuralJsLiteralContext(current, m.Index))
-                            {
-                                return m.Value;
-                            }
-                            localCount++;
-                            return m.Groups["quote"].Value + target + m.Groups["quote"].Value;
-                        });
-                        count += localCount;
-                    }
-                    else
-                    {
-                        int occurrences = CountOrdinal(patched, source);
-                        if (occurrences > 0)
-                        {
-                            patched = patched.Replace(source, target);
-                            count += occurrences;
-                        }
-                    }
-                }
-                if (count > 0 && !string.Equals(patched, text, StringComparison.OrdinalIgnoreCase))
-                {
-                    outputContents[i] = patched;
-                    counts[i] = count;
-                }
-                int done = Interlocked.Increment(ref scanned);
-                if (done % 250 == 0 || done == total)
-                {
-                    Console.WriteLine("  scanned " + done + "/" + total + " JS files");
-                }
-            });
-            return counts;
-        }
-    }
-
-    }
-'@
-
 function Patch-HardcodedFrontendStrings {
     param(
         [string]$ResourcesPath,
@@ -3076,48 +5745,26 @@ function Patch-HardcodedFrontendStrings {
     }
     $jsFiles = @(Get-ChildItem (Join-Path $assetsDir "*.js") -File -ErrorAction SilentlyContinue)
 
-    $replacements = @(Get-FrontendHardcodedReplacements $Language)
+    $replacements = Get-FrontendHardcodedReplacements $Language
 
-    # 预处理：过滤结构性跳过规则，plain 规则一次性编译 Regex，
-    # 避免 (文件 × 规则) 循环里反复拼 pattern、调函数、分配哈希表。
-    $prepared = New-Object 'System.Collections.Generic.List[object[]]'
-    foreach ($pair in $replacements) {
-        $source = [string]$pair[0]
-        $target = [string]$pair[1]
-        if (Test-StructuralJsReplacement $source) {
-            continue
-        }
-        if (Test-PlainUiTextReplacement $source) {
-            $pattern = '(?<quote>["''`])' + [System.Text.RegularExpressions.Regex]::Escape($source) + '\k<quote>'
-            $prepared.Add([object[]]@(
-                [System.Text.RegularExpressions.Regex]::new($pattern),
-                $source,
-                $target
-            ))
-        } else {
-            $prepared.Add([object[]]@($null, $source, $target))
-        }
-    }
-
-    Write-Host "  scanning frontend JS for hardcoded strings: $($jsFiles.Count) files, $($prepared.Count) replacement rules" -ForegroundColor DarkGray
     $patchedFiles = 0
     $patchedStrings = 0
 
     $patcherReady = $false
     try {
-        if (-not ("ClaudeZhPatch.FrontendPatcher" -as [type])) {
-            Add-Type -TypeDefinition $script:FrontendPatcherCSharp -ErrorAction Stop
-        }
+        [void](Initialize-ClaudeZhFastEngine)
         $patcherReady = $true
     } catch {
         Write-Host "  native scan helper unavailable ($($_.Exception.Message)); using single-threaded fallback" -ForegroundColor DarkYellow
     }
 
     if ($patcherReady) {
+        $ruleSet = [ClaudeZh.AhoCorasickPatcher]::BuildRuleSetFromPairs($replacements)
+        Write-Host "  scanning frontend JS for hardcoded strings: $($jsFiles.Count) files, $($ruleSet.RuleCount) replacement rules" -ForegroundColor DarkGray
         $filePaths = [string[]]@($jsFiles | ForEach-Object { $_.FullName })
         $outputContents = [string[]]::new($filePaths.Count)
         $workers = [Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, 12))
-        $counts = [ClaudeZhPatch.FrontendPatcher]::PatchFiles($filePaths, $prepared.ToArray(), $workers, $outputContents)
+        $counts = [ClaudeZh.AhoCorasickPatcher]::PatchFiles($filePaths, $ruleSet, $workers, $outputContents)
         for ($i = 0; $i -lt $filePaths.Count; $i++) {
             if ($null -ne $outputContents[$i]) {
                 Backup-ModifiedFile $ResourcesPath $filePaths[$i]
@@ -3128,14 +5775,15 @@ function Patch-HardcodedFrontendStrings {
             }
         }
     } else {
+        Write-Host "  scanning frontend JS for hardcoded strings: $($jsFiles.Count) files, $($replacements.Count) replacement rules" -ForegroundColor DarkGray
         foreach ($file in $jsFiles) {
             $text = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
             $patched = $text
             $count = 0
-            foreach ($rule in $prepared) {
-                $source = [string]$rule[1]
-                $target = [string]$rule[2]
-                if (-not $patched.Contains($source)) {
+            foreach ($pair in $replacements) {
+                $source = [string]$pair[0]
+                $target = [string]$pair[1]
+                if ((Test-StructuralJsReplacement $source) -or (-not $patched.Contains($source))) {
                     continue
                 }
                 $result = Replace-FrontendHardcodedText $patched $source $target
@@ -3263,7 +5911,7 @@ function Patch-SlashCommandMenu {
     $candidates = @(
         foreach ($file in (Get-ChildItem (Join-Path $assetsDir '*.js') -File)) {
             $text = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
-            if ([regex]::IsMatch($text, $config.Profile.module_pattern)) { @{ File = $file; Text = $text } }
+            if ($text.Contains('SlashCommandMenuPopupBody') -and [regex]::IsMatch($text, $config.Profile.module_pattern)) { @{ File = $file; Text = $text } }
         }
     )
     if ($candidates.Count -ne 1) {
@@ -4444,26 +7092,42 @@ function Install-WindowsLanguagePack {
         Remove-LegacyAppxForkArtifacts
         $patchTarget = Initialize-FrontendPatchTarget $resourcesPath
 
-        Write-Step "[4/7] 写入 $label 资源"
-        Install-LanguageFiles $resourcesPath $pack $LanguageCode
-
-        Write-Step "[5/7] 注册中文语言"
-        Register-Language $resourcesPath $LanguageCode
-
-        Write-Step "[6/7] 汉化硬编码界面文本"
-        Patch-HardcodedFrontendStrings $resourcesPath $LanguageCode
-        Patch-SlashCommandMenu $resourcesPath $LanguageCode
-        Patch-LanguageDisplayNames $resourcesPath
-        # 前端同样固定加载 en-US 词库，把中文词库合并进去才能覆盖仅存在于词库的文案。
-        $mergedFrontend = Merge-LocaleOverride (Join-Path $resourcesPath "ion-dist\i18n") $LanguageCode
-        if ($mergedFrontend -gt 0) {
-            Write-Host "  ion-dist.asar 已把 $LanguageCode 词库覆盖进 i18n/en-US.json（$mergedFrontend 条）" -ForegroundColor Green
+        if ($patchTarget.Mode -eq "Asar" -and $patchTarget.ZeroDisk) {
+            Write-Step "[4/7] 写入 $label 资源"
+            Write-Step "[5/7] 注册中文语言"
+            Write-Step "[6/7] 汉化硬编码界面文本"
+            Invoke-ZeroDiskFrontendPatch $patchTarget $pack $LanguageCode
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync
+            Sync-ClaudeExeAsarIntegrity $resourcesPath
+            Close-FrontendPatchTarget $patchTarget
+            $usedAsarFrontend = $true
+            $patchTarget = $null
         }
-        Patch-DesktopShellLocale $resourcesPath $LanguageCode
-        Complete-FrontendPatchTarget $patchTarget
-        Close-FrontendPatchTarget $patchTarget
-        $usedAsarFrontend = $patchTarget.Mode -eq "Asar"
-        $patchTarget = $null
+        else {
+            Write-Step "[4/7] 写入 $label 资源"
+            Install-LanguageFiles $resourcesPath $pack $LanguageCode
+
+            Write-Step "[5/7] 注册中文语言"
+            Register-Language $resourcesPath $LanguageCode
+
+            Write-Step "[6/7] 汉化硬编码界面文本"
+            Patch-HardcodedFrontendStrings $resourcesPath $LanguageCode
+            Patch-SlashCommandMenu $resourcesPath $LanguageCode
+            Patch-LanguageDisplayNames $resourcesPath
+            # 前端同样固定加载 en-US 词库，把中文词库合并进去才能覆盖仅存在于词库的文案。
+            $mergedFrontend = Merge-LocaleOverride (Join-Path $resourcesPath "ion-dist\i18n") $LanguageCode
+            if ($mergedFrontend -gt 0) {
+                Write-Host "  ion-dist.asar 已把 $LanguageCode 词库覆盖进 i18n/en-US.json（$mergedFrontend 条）" -ForegroundColor Green
+            }
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync
+            Complete-FrontendPatchTarget $patchTarget
+            if ($patchTarget.Mode -ne "Asar" -and $script:LastDesktopShellChanged -gt 0) {
+                Sync-ClaudeExeAsarIntegrity $resourcesPath
+            }
+            Close-FrontendPatchTarget $patchTarget
+            $usedAsarFrontend = $patchTarget.Mode -eq "Asar"
+            $patchTarget = $null
+        }
 
         $appVersion = Get-ClaudeExeProductVersion $claudePath
         Patch-CoworkService $resourcesPath $appVersion

@@ -150,6 +150,22 @@ def main() -> int:
             )
         )
 
+        # 构造含原始英文标题提示词的真实 Mach-O language_server，验证等字节原位修补后仍可通过 strict 验签
+        ls_dir = app / "Contents/Resources/bin"
+        ls_dir.mkdir(parents=True, exist_ok=True)
+        ls_c = td_path / "ls_mock.c"
+        p1 = ag.LS_TITLE_PROMPT_PAIRS[0][0].decode("utf-8")
+        p2 = ag.LS_TITLE_PROMPT_PAIRS[1][0].decode("utf-8")
+        ls_c.write_text(
+            f'__attribute__((used)) const char P1[] = "{p1}";\n'
+            f'__attribute__((used)) const char P2[] = "{p2}";\n'
+            "int main(void) { return (int)(P1[0] ^ P2[0]); }\n",
+            encoding="utf-8",
+        )
+        ls_bin = ls_dir / "language_server"
+        subprocess.run(["/usr/bin/clang", str(ls_c), "-o", str(ls_bin)], check=True)
+        orig_ls_bytes = ls_bin.read_bytes()
+
         # 构造符合苹果规范的真实 Mach-O Electron Framework（含 Electron 37+ 摘要槽位）
         orig_digest = core.compute_integrity_dictionary_digest(integrity_dict)
         build_mock_electron_framework(app, td_path, orig_digest)
@@ -180,6 +196,9 @@ def main() -> int:
         )
         assert res["integrity_updated"] is True
         assert "dist/swarm-translator.js" in res["injected"]
+        assert res["language_server_titles"]["status"] == "patched"
+        assert res["language_server_titles"]["patched"] == 2
+        assert len(ls_bin.read_bytes()) == len(orig_ls_bytes)
 
         # 2. 苹果原生 codesign 严格验签 + 检查指定要求包含 identifier（确保不阻塞官方自动更新）
         subprocess.run(
@@ -202,6 +221,7 @@ def main() -> int:
         # 4. 校验无损恢复回原始字节并再次通过 strict 验签
         assert ag.restore_antigravity(app, skip_quit=True) is True
         assert asar_path.read_bytes() == orig_blob
+        assert ls_bin.read_bytes() == orig_ls_bytes
         subprocess.run(
             ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)],
             check=True,

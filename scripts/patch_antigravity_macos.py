@@ -37,6 +37,18 @@ ASAR_INTEGRITY_BLOCK_SIZE = 4 * 1024 * 1024
 STATE_FILE_REL = Path("Contents/Resources/.antigravity-zh-cn-state.json")
 BACKUP_PREFIX = "Antigravity.backup-before-zh-CN-"
 APP_ASAR_REL = Path("Contents/Resources/app.asar")
+LANGUAGE_SERVER_REL = Path("Contents/Resources/bin/language_server")
+
+LS_TITLE_PROMPT_PAIRS = (
+    (
+        b"Respond with ONLY a short conversation title (3-5 words, title-cased, no prefix) describing the USER's intent.",
+        b"Respond ONLY with a concise Simplified Chinese title (4-14 chars, no prefix) describing the USER's intent.    ",
+    ),
+    (
+        b'Reply with only a plain 3 to 6 word title in sentence case, with no quotes or trailing period, naming what the USER worked on; use the replies only as context. For example: Fixing the login redirect bug, or Planning the websocket rollout.',
+        b'Reply with only a plain 4 to 14 char Simplified Chinese title, no quotes or trailing period, naming what the USER worked on; use the replies only as context. For example: \xe4\xbf\xae\xe5\xa4\x8d\xe7\x99\xbb\xe5\xbd\x95\xe8\xb7\xb3\xe8\xbd\xac\xe7\xbc\xba\xe9\x99\xb7\xef\xbc\x8c\xe6\x88\x96\xe8\xa7\x84\xe5\x88\x92\xe9\x95\xbf\xe8\xbf\x9e\xe6\x8e\xa5\xe5\x8d\x87\xe7\xba\xa7\xe3\x80\x82             ',
+    ),
+)
 UNPACKED_APP_DIR_REL = Path("Contents/Resources/app")
 DISABLED_ASAR_REL = Path("Contents/Resources/app.asar.disabled")
 
@@ -411,6 +423,40 @@ def restore_antigravity(app: Path, *, skip_quit: bool = False) -> bool:
     return True
 
 
+def patch_language_server_titles(app: Path) -> dict[str, Any]:
+    """等字节原位修补 Contents/Resources/bin/language_server 对话与章节标题提示词为简体中文。"""
+    ls_path = app / LANGUAGE_SERVER_REL
+    if not ls_path.is_file():
+        return {"status": "missing", "patched": 0}
+
+    data = bytearray(ls_path.read_bytes())
+    patched = 0
+    already = 0
+    for old_b, new_b in LS_TITLE_PROMPT_PAIRS:
+        if len(old_b) != len(new_b):
+            raise SystemExit("语言服务器提示词替换字节长度必须严格相等。")
+        idx = data.find(old_b)
+        if idx >= 0:
+            data[idx : idx + len(new_b)] = new_b
+            patched += 1
+        elif data.find(new_b) >= 0:
+            already += 1
+
+    if patched == 0:
+        status = "already" if already > 0 else "not_found"
+        return {"status": status, "patched": 0, "already": already}
+
+    orig_mode = ls_path.stat().st_mode
+    tmp_path = ls_path.with_name(f"{ls_path.name}.zh-tmp-{os.getpid()}")
+    try:
+        tmp_path.write_bytes(bytes(data))
+        os.chmod(tmp_path, orig_mode)
+        os.replace(tmp_path, ls_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return {"status": "patched", "patched": patched, "already": already}
+
+
 def install_antigravity(
     app: Path,
     res_dir: Path,
@@ -470,6 +516,12 @@ def install_antigravity(
     patch_info = patch_asar_in_place(asar_path, res_dir)
     log(f"ASAR 修补完成：{', '.join(patch_info['injected'])}")
 
+    ls_title_info = patch_language_server_titles(app)
+    if ls_title_info["status"] == "patched":
+        log(f"已完成 language_server 对话标题中文化原位修补（{ls_title_info['patched']} 处提示词）。")
+    elif ls_title_info["status"] == "already":
+        log("语言服务器对话标题提示词已是简体中文版本，跳过重复修补。")
+
     integrity_updated = False
     if (app / "Contents" / "Info.plist").is_file():
         integrity_updated = core.update_electron_asar_integrity(app, "Resources/app.asar", asar_path)
@@ -478,7 +530,7 @@ def install_antigravity(
 
     state_data = {
         "tool": "claude-ag-zh",
-        "version": "0.6.0",
+        "version": "0.7.0",
         "app_short_version": cur_ver["short"],
         "app_build_version": cur_ver["build"],
         "header_sha256": patch_info["header_sha256"],
@@ -495,6 +547,7 @@ def install_antigravity(
     log("Antigravity macOS 简体中文补丁安装完成！")
     return {
         **patch_info,
+        "language_server_titles": ls_title_info,
         "integrity_updated": integrity_updated,
         "app_version": cur_ver,
     }

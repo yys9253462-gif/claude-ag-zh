@@ -239,16 +239,23 @@ public static class Installer
             var installer = Path.Combine(payloadDir, "scripts", "install_windows.ps1");
             var scriptParams = BuildScriptParams(installer, action, language, allowTakeOwnership, logPath);
 
-            // 勾选接管所有权时直接提权；否则先普通权限跑，权限不足再自动提权重试。
+            // 勾选接管所有权时直接提权；未勾选时先做毫秒级目录写权限预检，
+            // 明确检测到受保护/无写权限目录（且卸载场景下存在补丁可卸）时直接提权，避免白跑 20s+ 普通权限试错。
             if (allowTakeOwnership)
             {
                 return await RunElevatedAsync(scriptParams, logPath, log, cancellationToken);
             }
 
-            var result = await RunDirectAsync(scriptParams, logPath, log, cancellationToken);
-            if (result.ExitCode != 0 && action == "install" && NeedsElevation(result.Output))
+            if (ShouldElevateUpfront(action, out var elevateReason))
             {
-                log("普通权限无法写入 Store 目录，正在请求 Windows 管理员权限…");
+                if (!string.IsNullOrEmpty(elevateReason)) log(elevateReason);
+                return await RunElevatedAsync(scriptParams, logPath, log, cancellationToken);
+            }
+
+            var result = await RunDirectAsync(scriptParams, logPath, log, cancellationToken);
+            if (result.ExitCode != 0 && NeedsElevation(result.Output))
+            {
+                log("普通权限无法写入 Claude 目录，正在请求 Windows 管理员权限…");
                 var elevatedLogPath = Path.Combine(taskDir, "install-elevated.log");
                 var elevatedParams = BuildScriptParams(installer, action, language, allowTakeOwnership, elevatedLogPath);
                 result = await RunElevatedAsync(elevatedParams, elevatedLogPath, log, cancellationToken);
@@ -290,6 +297,167 @@ public static class Installer
         output.Contains("UnauthorizedAccessException", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("接管所有权", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("takeown", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCurrentProcessElevated()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    private static bool HasValidFrontendBundle(string resourcesDir)
+    {
+        if (!Directory.Exists(resourcesDir)) return false;
+        return File.Exists(Path.Combine(resourcesDir, "ion-dist.asar")) ||
+               Directory.Exists(Path.Combine(resourcesDir, "ion-dist"));
+    }
+
+    private static bool HasInstalledPatchArtifacts(string resourcesDir)
+    {
+        if (Directory.Exists(Path.Combine(resourcesDir, ".zh-cn-backups"))) return true;
+        string[] candidates =
+        [
+            Path.Combine(resourcesDir, "zh-CN.json"),
+            Path.Combine(resourcesDir, "zh-TW.json"),
+            Path.Combine(resourcesDir, "zh-HK.json"),
+            Path.Combine(resourcesDir, "ion-dist", "i18n", "zh-CN.json"),
+            Path.Combine(resourcesDir, "ion-dist", "i18n", "zh-TW.json"),
+            Path.Combine(resourcesDir, "ion-dist", "i18n", "zh-HK.json"),
+        ];
+        foreach (var path in candidates)
+        {
+            if (File.Exists(path)) return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseAppVersion(string dirName, out Version? version)
+    {
+        version = null;
+        if (!dirName.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) return false;
+        return Version.TryParse(dirName[4..], out version);
+    }
+
+    private static bool TryFindClaudeResourcesForPrecheck(out string? resourcesDir, out bool isWindowsApps)
+    {
+        resourcesDir = null;
+        isWindowsApps = false;
+
+        try
+        {
+            // 1. 优先探测官网非商店安装包：%LocalAppData%\AnthropicClaude\app-*
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var unpackagedBase = Path.Combine(localApp, "AnthropicClaude");
+            if (Directory.Exists(unpackagedBase))
+            {
+                var candidates = new List<(Version Version, DateTime LastWrite, string Resources)>();
+                foreach (var dir in Directory.EnumerateDirectories(unpackagedBase, "app-*"))
+                {
+                    var name = Path.GetFileName(dir);
+                    if (!TryParseAppVersion(name, out var ver) || ver is null) continue;
+                    if (!File.Exists(Path.Combine(dir, "Claude.exe")) && !File.Exists(Path.Combine(dir, "claude.exe"))) continue;
+                    var res = Path.Combine(dir, "resources");
+                    if (!HasValidFrontendBundle(res)) continue;
+                    candidates.Add((ver, Directory.GetLastWriteTimeUtc(dir), res));
+                }
+                if (candidates.Count > 0)
+                {
+                    candidates.Sort((a, b) =>
+                    {
+                        var cmp = b.Version.CompareTo(a.Version);
+                        return cmp != 0 ? cmp : b.LastWrite.CompareTo(a.LastWrite);
+                    });
+                    resourcesDir = candidates[0].Resources;
+                    isWindowsApps = false;
+                    return true;
+                }
+            }
+        }
+        catch { }
+
+        // 2. 探测商店版（MSIX/AppX）安装位置：读取当前用户可读的 AppModel 包注册表（< 1ms）
+        try
+        {
+            using var packagesKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            if (packagesKey is not null)
+            {
+                foreach (var subName in packagesKey.GetSubKeyNames())
+                {
+                    if (!subName.Contains("Claude", StringComparison.OrdinalIgnoreCase)) continue;
+                    using var sub = packagesKey.OpenSubKey(subName);
+                    var rootFolder = sub?.GetValue("PackageRootFolder") as string;
+                    if (string.IsNullOrWhiteSpace(rootFolder)) continue;
+                    var appRes = Path.Combine(rootFolder, "app", "resources");
+                    if (HasValidFrontendBundle(appRes))
+                    {
+                        resourcesDir = appRes;
+                        isWindowsApps = true;
+                        return true;
+                    }
+                    var directRes = Path.Combine(rootFolder, "resources");
+                    if (HasValidFrontendBundle(directRes))
+                    {
+                        resourcesDir = directRes;
+                        isWindowsApps = true;
+                        return true;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    private static bool IsDirectoryAccessDenied(string dirPath)
+    {
+        if (!Directory.Exists(dirPath)) return false;
+        var probe = Path.Combine(dirPath, ".zh-cn-write-probe-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(probe);
+            try { Directory.Delete(probe); } catch { }
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch (IOException ex)
+        {
+            var win32 = ex.HResult & 0xFFFF;
+            // 5 = ERROR_ACCESS_DENIED；32/33 为进程文件占用，非权限问题
+            return win32 == 5;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool ShouldElevateUpfront(string action, out string? reason)
+    {
+        reason = null;
+        if (IsCurrentProcessElevated()) return false;
+        if (!TryFindClaudeResourcesForPrecheck(out var resourcesDir, out var isWindowsApps) || string.IsNullOrEmpty(resourcesDir))
+            return false;
+
+        // 无补丁可卸时不提权不关进程，交由直连路径秒退。
+        if (action == "uninstall" && !HasInstalledPatchArtifacts(resourcesDir))
+            return false;
+
+        if (!IsDirectoryAccessDenied(resourcesDir))
+            return false;
+
+        reason = isWindowsApps
+            ? "检测到商店版（WindowsApps）目录当前无写入权限，直接请求 Windows 管理员权限以跳过普通权限试错…"
+            : "检测到 Claude 安装目录当前无写入权限，直接请求 Windows 管理员权限…";
+        return true;
+    }
 
     /// <summary>
     /// 统一的隐藏窗口 PowerShell 执行器：线程安全聚合 stdout/stderr，
@@ -492,7 +660,6 @@ public static class Installer
         var sb = new StringBuilder();
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         sb.AppendLine("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()");
-        sb.AppendLine("if (-not [Console]::IsInputRedirected) { try { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class QEC { [DllImport(\"kernel32.dll\")] static extern IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] static extern bool GetConsoleMode(IntPtr h, out uint m); [DllImport(\"kernel32.dll\")] static extern bool SetConsoleMode(IntPtr h, uint m); public static void Off(){ IntPtr h=GetStdHandle(-10); uint m; if(GetConsoleMode(h,out m)) SetConsoleMode(h,(m & ~0x0040u)|0x0080u); } }'; [QEC]::Off() } catch {} }");
         sb.AppendLine($"$env:CLAUDE_ZH_STAGE_LOG = {PsLiteral(logPath)}");
         sb.AppendLine("$env:CLAUDE_ZH_SKIP_UPDATE_CHECK = '1'");
         sb.AppendLine("$env:PYTHONUTF8 = '1'");

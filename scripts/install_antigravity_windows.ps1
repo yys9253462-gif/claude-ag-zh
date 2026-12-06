@@ -118,6 +118,8 @@ $AppDir = Resolve-AntigravityAppDir
 $ResourcesDir = if ($AppDir) { Join-Path $AppDir "resources" } else { "" }
 $AsarPath = if ($ResourcesDir) { Join-Path $ResourcesDir "app.asar" } else { "" }
 $DisabledAsarPath = if ($AsarPath) { "$AsarPath.disabled" } else { "" }
+$LanguageServerPath = if ($ResourcesDir) { Join-Path $ResourcesDir "bin\language_server.exe" } else { "" }
+$LanguageServerOrigPath = if ($LanguageServerPath) { "$LanguageServerPath.orig" } else { "" }
 $UnpackedAppDir = if ($ResourcesDir) { Join-Path $ResourcesDir "app" } else { "" }
 $ExePath = if ($AppDir) { Join-Path $AppDir "Antigravity.exe" } else { "" }
 
@@ -214,6 +216,28 @@ if ($SelfTest) {
     Invoke-SelfTest
 }
 
+function Stop-AntigravityLanguageServer {
+    if ($SkipProcessStop -or $AppDirOverride -or -not $LanguageServerPath -or -not (Test-Path -LiteralPath $LanguageServerPath)) {
+        return
+    }
+    $lsNorm = [System.IO.Path]::GetFullPath($LanguageServerPath)
+    $findOwnLs = {
+        @(Get-Process -Name "language_server" -ErrorAction SilentlyContinue | Where-Object {
+            try { $_.Path -and [string]::Equals([System.IO.Path]::GetFullPath($_.Path), $lsNorm, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+        })
+    }
+    $lsWait = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $lsWait) {
+        if ((& $findOwnLs).Count -eq 0) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    $lsRem = & $findOwnLs
+    foreach ($lp in $lsRem) {
+        try { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    if ($lsRem.Count -gt 0) { Start-Sleep -Milliseconds 300 }
+}
+
 function Stop-AntigravityProcesses {
     if ($SkipProcessStop -or $AppDirOverride) {
         Write-Host "[跳过] 沙箱或指定跳过模式，不关闭本机 Antigravity 进程。"
@@ -221,6 +245,7 @@ function Stop-AntigravityProcesses {
     }
     $procs = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue)
     if ($procs.Count -eq 0) {
+        Stop-AntigravityLanguageServer
         return
     }
     Write-Host "[执行] 正在关闭运行中的 Antigravity 进程（共 $($procs.Count) 个）..."
@@ -235,7 +260,7 @@ function Stop-AntigravityProcesses {
     $deadline = (Get-Date).AddSeconds(4)
     while ((Get-Date) -lt $deadline) {
         $alive = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue)
-        if ($alive.Count -eq 0) { return }
+        if ($alive.Count -eq 0) { Stop-AntigravityLanguageServer; return }
         Start-Sleep -Milliseconds 150
     }
 
@@ -247,7 +272,7 @@ function Stop-AntigravityProcesses {
     $killDeadline = (Get-Date).AddSeconds(6)
     while ((Get-Date) -lt $killDeadline) {
         $alive = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue)
-        if ($alive.Count -eq 0) { return }
+        if ($alive.Count -eq 0) { Stop-AntigravityLanguageServer; return }
         Start-Sleep -Milliseconds 150
     }
     throw "无法完全关闭 Antigravity.exe，请手动完全退出后重试。"
@@ -437,6 +462,108 @@ function Start-AntigravityIfAllowed {
     }
 }
 
+function Update-LanguageServerChineseTitles {
+    if (-not $LanguageServerPath -or -not (Test-Path -LiteralPath $LanguageServerPath)) {
+        return
+    }
+
+    if (-not ("AntigravityZh.BinaryPromptPatcher" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Text;
+
+namespace AntigravityZh {
+    public static class BinaryPromptPatcher {
+        private static int FindBytes(byte[] haystack, byte[] needle, int start) {
+            if (needle == null || needle.Length == 0 || haystack == null || start + needle.Length > haystack.Length) {
+                return -1;
+            }
+            byte first = needle[0];
+            int limit = haystack.Length - needle.Length;
+            for (int i = start; i <= limit; ) {
+                int pos = Array.IndexOf(haystack, first, i, limit - i + 1);
+                if (pos < 0) return -1;
+                bool match = true;
+                for (int j = 1; j < needle.Length; j++) {
+                    if (haystack[pos + j] != needle[j]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) return pos;
+                i = pos + 1;
+            }
+            return -1;
+        }
+
+        public static string PatchInPlace(string targetPath, string origBackupPath, string[] oldPrompts, string[] newPrompts) {
+            if (oldPrompts.Length != newPrompts.Length) {
+                throw new ArgumentException("Prompt array length mismatch");
+            }
+            byte[] data = File.ReadAllBytes(targetPath);
+            int patched = 0;
+            int already = 0;
+
+            for (int k = 0; k < oldPrompts.Length; k++) {
+                byte[] oldBytes = Encoding.UTF8.GetBytes(oldPrompts[k]);
+                byte[] newBytes = Encoding.UTF8.GetBytes(newPrompts[k]);
+                if (oldBytes.Length != newBytes.Length) {
+                    throw new InvalidOperationException("Replacement prompt byte length must exactly match original.");
+                }
+                int idx = FindBytes(data, oldBytes, 0);
+                if (idx >= 0) {
+                    Buffer.BlockCopy(newBytes, 0, data, idx, newBytes.Length);
+                    patched++;
+                } else if (FindBytes(data, newBytes, 0) >= 0) {
+                    already++;
+                }
+            }
+
+            if (patched == 0) {
+                return already > 0 ? ("ALREADY:" + already) : "NOT_FOUND:0";
+            }
+
+            // 发现新的原始英文提示词时刷新原厂备份（防止官方升级后旧备份覆盖新版）
+            File.Copy(targetPath, origBackupPath, true);
+            string tmpPath = targetPath + ".zh-tmp-" + Guid.NewGuid().ToString("N");
+            try {
+                File.WriteAllBytes(tmpPath, data);
+                File.Copy(tmpPath, targetPath, true);
+            } finally {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch {}
+            }
+            return "PATCHED:" + patched;
+        }
+    }
+}
+"@ -ErrorAction Stop
+    }
+
+    $oldPrompts = @(
+        "Respond with ONLY a short conversation title (3-5 words, title-cased, no prefix) describing the USER's intent.",
+        "Reply with only a plain 3 to 6 word title in sentence case, with no quotes or trailing period, naming what the USER worked on; use the replies only as context. For example: Fixing the login redirect bug, or Planning the websocket rollout."
+    )
+    $newPrompts = @(
+        "Respond ONLY with a concise Simplified Chinese title (4-14 chars, no prefix) describing the USER's intent.    ",
+        "Reply with only a plain 4 to 14 char Simplified Chinese title, no quotes or trailing period, naming what the USER worked on; use the replies only as context. For example: 修复登录跳转缺陷，或规划长连接升级。             "
+    )
+
+    try {
+        $res = [AntigravityZh.BinaryPromptPatcher]::PatchInPlace($LanguageServerPath, $LanguageServerOrigPath, $oldPrompts, $newPrompts)
+        if ($res.StartsWith("PATCHED:")) {
+            $cnt = $res.Substring(8)
+            Write-Host "[成功] 已完成语言服务器对话标题中文化原位修补（$cnt 处提示词，原厂备份已保留为 language_server.exe.orig）。"
+        } elseif ($res.StartsWith("ALREADY:")) {
+            Write-Host "[跳过] 语言服务器对话标题提示词已是简体中文版本。"
+        } else {
+            Write-Host "[提示] 当前版本 language_server.exe 未匹配到已知英文标题提示词，已自动跳过。"
+        }
+    } catch [System.IO.IOException] {
+        Write-Host "[提示] language_server.exe 当前被运行中进程占用，已跳过对话标题修补（完全关闭 Antigravity 后重跑即可生效）：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 function Invoke-AntigravityInstall {
     if (-not (Test-Path -LiteralPath $DomTranslatorPath) -or -not (Test-Path -LiteralPath $MenuTranslatorPath) -or -not (Test-Path -LiteralPath $SwarmTranslatorPath) -or -not (Test-Path -LiteralPath $SwarmHookPath)) {
         throw "缺少 Antigravity 汉化资源文件：$AntigravityResDir"
@@ -502,6 +629,7 @@ function Invoke-AntigravityInstall {
         Update-TextExact -FilePath $loadingPath -Target "minimize: 'Minimize'" -Replacement "minimize: '最小化'"
         Update-TextExact -FilePath $loadingPath -Target "maximize: 'Maximize'" -Replacement "maximize: '最大化'"
         Update-TextExact -FilePath $loadingPath -Target "close: 'Close'" -Replacement "close: '关闭'"
+        Update-LanguageServerChineseTitles
 
         if (Test-Path -LiteralPath $AsarPath) {
             Write-Host "[执行] 正在禁用官方 app.asar，以强制读取汉化目录..."
@@ -525,12 +653,22 @@ function Invoke-AntigravityUninstall {
     Invoke-WithTargetMutex {
         $hasDisabled = Test-Path -LiteralPath $DisabledAsarPath
         $hasUnpacked = Test-Path -LiteralPath $UnpackedAppDir
-        if (-not $hasDisabled -and -not $hasUnpacked) {
-            Write-Host "[状态] 未发现已禁用的 app.asar.disabled 或解包残留，Antigravity 已是官方原版状态，无需恢复。"
+        $hasLsBackup = $LanguageServerOrigPath -and (Test-Path -LiteralPath $LanguageServerOrigPath)
+        if (-not $hasDisabled -and -not $hasUnpacked -and -not $hasLsBackup) {
+            Write-Host "[状态] 未发现已禁用的 app.asar.disabled、解包残留或语言服务器备份，Antigravity 已是官方原版状态，无需恢复。"
             return
         }
 
         Stop-AntigravityProcesses
+
+        if ($hasLsBackup) {
+            Write-Host "[执行] 正在无损恢复原厂签名 language_server.exe..."
+            if (Test-Path -LiteralPath $LanguageServerPath) {
+                Remove-Item -LiteralPath $LanguageServerPath -Force
+            }
+            Move-Item -LiteralPath $LanguageServerOrigPath -Destination $LanguageServerPath -Force
+            Write-Host "[成功] 已恢复原厂 language_server.exe。"
+        }
 
         if ($hasDisabled) {
             Write-Host "[执行] 正在恢复官方 app.asar..."
@@ -550,6 +688,8 @@ function Invoke-AntigravityUninstall {
             Write-Host "[执行] 正在清理残留解包目录：$UnpackedAppDir"
             Remove-Item -LiteralPath $UnpackedAppDir -Recurse -Force
             Write-Host "[完成] 已清理汉化残留，当前为原版状态。"
+        } elseif ($hasLsBackup) {
+            Write-Host "[完成] 已恢复官方语言服务器原版文件。"
         }
     }
 }
