@@ -198,7 +198,11 @@ def main() -> int:
         assert "dist/swarm-translator.js" in res["injected"]
         assert res["language_server_titles"]["status"] == "patched"
         assert res["language_server_titles"]["patched"] == 2
-        assert len(ls_bin.read_bytes()) == len(orig_ls_bytes)
+        patched_ls_data = ls_bin.read_bytes()
+        assert b"Simplified Chinese title" in patched_ls_data
+        assert "修复登录跳转缺陷".encode("utf-8") in patched_ls_data
+        assert b"3-5 words, title-cased" not in patched_ls_data
+        subprocess.run([str(ls_bin)], check=False)
 
         # 2. 苹果原生 codesign 严格验签 + 检查指定要求包含 identifier（确保不阻塞官方自动更新）
         subprocess.run(
