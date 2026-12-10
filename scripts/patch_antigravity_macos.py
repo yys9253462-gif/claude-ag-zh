@@ -530,7 +530,7 @@ def install_antigravity(
 
     state_data = {
         "tool": "claude-ag-zh",
-        "version": "0.7.0",
+        "version": "0.8.0",
         "app_short_version": cur_ver["short"],
         "app_build_version": cur_ver["build"],
         "header_sha256": patch_info["header_sha256"],

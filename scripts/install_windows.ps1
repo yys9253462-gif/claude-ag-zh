@@ -1467,6 +1467,10 @@ namespace ClaudeZh
         public int MergedLocaleEntries;
         public string MergeWarning;
         public bool DynamicInstalled;
+        public bool FrameShellInstalled;
+        public int FrameShellTotalKeys;
+        public int FrameShellTranslatedKeys;
+        public bool FrameShellHtmlChanged;
         public int ModifiedExistingEntries;
         public int UpsertedEntries;
         public int ReusedUnchangedEntries;
@@ -1474,6 +1478,13 @@ namespace ClaudeZh
         public int MergedCopySegments;
         public string NewHeaderHash;
         public string AssetsRelativeDir;
+    }
+
+    internal sealed class DesktopExtraUpsert
+    {
+        public string RelPath;
+        public byte[] Bytes;
+        public bool IsNewEntry;
     }
 
     public sealed class DesktopShellPatchPlan
@@ -1486,18 +1497,29 @@ namespace ClaudeZh
         public bool NeedsWrite;
         public int MergedCount;
         public bool AddLocaleEntry;
+        public bool FrameShellInstalled;
+        public int FrameShellTotalKeys;
+        public int FrameShellTranslatedKeys;
+        public bool FrameShellHtmlChanged;
+        public bool FrameShellManifestUpdated;
         public int ExpectedEntryCount;
         internal JsonObject Header;
         internal long OldDataStart;
         internal long OldPayloadLength;
         internal byte[] NewEnUsBytes;
         internal byte[] NewLocaleBytes;
+        internal List<DesktopExtraUpsert> ExtraUpserts;
     }
 
     public sealed class DesktopShellPatchResult
     {
         public int MergedCount;
         public bool AddedLocale;
+        public bool FrameShellInstalled;
+        public int FrameShellTotalKeys;
+        public int FrameShellTranslatedKeys;
+        public bool FrameShellHtmlChanged;
+        public bool FrameShellManifestUpdated;
         public string NewHeaderHash;
     }
 
@@ -1859,11 +1881,72 @@ namespace ClaudeZh
             return null;
         }
 
+        private sealed class SlashAnchorSpec
+        {
+            public string AnchorPattern;
+            public string AlreadyPatchedPattern;
+            public string Replacement;
+        }
+
+        private static string ReplaceFirst(string text, string search, string replace)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(search)) return text;
+            int idx = text.IndexOf(search, StringComparison.Ordinal);
+            if (idx < 0) return text;
+            return text.Substring(0, idx) + replace + text.Substring(idx + search.Length);
+        }
+
+        private static List<SlashAnchorSpec> ParseSlashAnchorSpecs(
+            string primaryAnchorPattern,
+            string primaryAlreadyPatchedPattern,
+            string primaryReplacement,
+            string fallbackAnchorsJson)
+        {
+            List<SlashAnchorSpec> specs = new List<SlashAnchorSpec>();
+            if (!string.IsNullOrEmpty(primaryAnchorPattern))
+            {
+                specs.Add(new SlashAnchorSpec
+                {
+                    AnchorPattern = primaryAnchorPattern,
+                    AlreadyPatchedPattern = !string.IsNullOrEmpty(primaryAlreadyPatchedPattern)
+                        ? primaryAlreadyPatchedPattern
+                        : ReplaceFirst(primaryAnchorPattern, "children:", "children:\\["),
+                    Replacement = primaryReplacement
+                });
+            }
+            if (!string.IsNullOrEmpty(fallbackAnchorsJson))
+            {
+                object parsed = FastJson.Parse(fallbackAnchorsJson);
+                List<object> list = parsed as List<object>;
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        JsonObject item = list[i] as JsonObject;
+                        if (item == null) continue;
+                        string ap = item.GetOrNull("anchor_pattern") as string;
+                        if (string.IsNullOrEmpty(ap)) continue;
+                        string app = item.GetOrNull("already_patched_pattern") as string;
+                        string rep = item.GetOrNull("replacement") as string;
+                        specs.Add(new SlashAnchorSpec
+                        {
+                            AnchorPattern = ap,
+                            AlreadyPatchedPattern = !string.IsNullOrEmpty(app)
+                                ? app
+                                : ReplaceFirst(ap, "children:", "children:\\["),
+                            Replacement = !string.IsNullOrEmpty(rep) ? rep : primaryReplacement
+                        });
+                    }
+                }
+            }
+            return specs;
+        }
+
         private static string BuildSlashGlossReplacement(Match match, string replacementTemplate, bool patched)
         {
             string val = match.Value;
             string original = val.Substring(val.IndexOf(':') + 1).TrimStart();
-            if (patched && original.Length > 0) original = original.Substring(1);
+            if (patched && original.Length > 0) original = original.Substring(1).TrimStart();
             string item = match.Groups[3].Value;
             string jsx = match.Groups[1].Value;
             return Regex.Replace(replacementTemplate, "__ORIGINAL__|__ITEM__|__JSX__", delegate(Match tok)
@@ -1878,14 +1961,15 @@ namespace ClaudeZh
             string text,
             Regex moduleRe,
             string marker,
-            string anchorPattern,
-            string replacementTemplate,
+            List<SlashAnchorSpec> anchorSpecs,
             string suffixTemplate,
             string encodedLabels,
             JsonObject expectedLabels,
             out string status)
         {
             if (!moduleRe.IsMatch(text)) throw new InvalidOperationException("SlashCommandMenuPopupBody export not found");
+            if (anchorSpecs == null || anchorSpecs.Count == 0)
+                throw new InvalidOperationException("Expected exactly one slash menu label anchor");
 
             string suffix = "\n" + marker + suffixTemplate.Replace("__LABELS__", encodedLabels);
             if (text.Contains(marker))
@@ -1909,13 +1993,31 @@ namespace ClaudeZh
                 JsonObject previous = FastJson.Parse(prevJson) as JsonObject;
                 if (previous == null) throw new InvalidOperationException("Unrecognized existing slash command helper");
 
-                string patchedPattern = anchorPattern.Replace("children:", "children:\\[");
-                MatchCollection anchors = Regex.Matches(body, patchedPattern);
-                if (anchors.Count != 1) throw new InvalidOperationException("Existing slash menu row is missing or ambiguous");
-                string repl = BuildSlashGlossReplacement(anchors[0], replacementTemplate, true);
-                int start = anchors[0].Index;
-                if (body.Length < start + repl.Length || !string.Equals(body.Substring(start, repl.Length), repl, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Existing slash menu row does not match the patch");
+                bool rowMatched = false;
+                bool hadAnchorMismatch = false;
+                for (int s = 0; s < anchorSpecs.Count; s++)
+                {
+                    SlashAnchorSpec spec = anchorSpecs[s];
+                    MatchCollection anchors = Regex.Matches(body, spec.AlreadyPatchedPattern);
+                    if (anchors.Count == 0) continue;
+                    if (anchors.Count > 1)
+                        throw new InvalidOperationException("Existing slash menu row is missing or ambiguous");
+                    string repl = BuildSlashGlossReplacement(anchors[0], spec.Replacement, true);
+                    int start = anchors[0].Index;
+                    if (body.Length >= start + repl.Length &&
+                        string.Equals(body.Substring(start, repl.Length), repl, StringComparison.Ordinal))
+                    {
+                        rowMatched = true;
+                        break;
+                    }
+                    hadAnchorMismatch = true;
+                }
+                if (!rowMatched)
+                {
+                    if (hadAnchorMismatch)
+                        throw new InvalidOperationException("Existing slash menu row does not match the patch");
+                    throw new InvalidOperationException("Existing slash menu row is missing or ambiguous");
+                }
 
                 bool same = previous.Count == expectedLabels.Count;
                 if (same)
@@ -1943,16 +2045,282 @@ namespace ClaudeZh
             if (text.Contains("__claudeZhSlashGloss") || text.Contains("__claudeZhSlashLabels"))
                 throw new InvalidOperationException("Slash command helper name already exists");
 
-            MatchCollection newAnchors = Regex.Matches(text, anchorPattern);
-            if (newAnchors.Count != 1) throw new InvalidOperationException("Expected exactly one slash menu label anchor");
-            Match anchor = newAnchors[0];
-            if (!Regex.IsMatch(text, Regex.Escape(anchor.Groups[3].Value) + "\\.type\\s*===\\s*\"skill\""))
+            Match matchedAnchor = null;
+            SlashAnchorSpec matchedSpec = null;
+            for (int s = 0; s < anchorSpecs.Count; s++)
+            {
+                SlashAnchorSpec spec = anchorSpecs[s];
+                MatchCollection newAnchors = Regex.Matches(text, spec.AnchorPattern);
+                if (newAnchors.Count == 0) continue;
+                if (newAnchors.Count > 1)
+                    throw new InvalidOperationException("Expected exactly one slash menu label anchor");
+                matchedAnchor = newAnchors[0];
+                matchedSpec = spec;
+                break;
+            }
+            if (matchedAnchor == null || matchedSpec == null)
+                throw new InvalidOperationException("Expected exactly one slash menu label anchor");
+
+            if (!Regex.IsMatch(text, Regex.Escape(matchedAnchor.Groups[3].Value) + "\\.type\\s*===\\s*\"skill\""))
                 throw new InvalidOperationException("Slash menu skill row not found");
 
-            string newRepl = BuildSlashGlossReplacement(anchor, replacementTemplate, false);
-            string updated = text.Substring(0, anchor.Index) + newRepl + text.Substring(anchor.Index + anchor.Length);
+            string newRepl = BuildSlashGlossReplacement(matchedAnchor, matchedSpec.Replacement, false);
+            string updated = text.Substring(0, matchedAnchor.Index) + newRepl + text.Substring(matchedAnchor.Index + matchedAnchor.Length);
             status = "updated";
             return updated + suffix;
+        }
+
+        private static readonly Regex FrameShellMetaRegex = new Regex(
+            "<meta\\b[^>]*\\bname\\s*=\\s*([\"'])frame-shell-i18n\\1[^>]*>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex FrameShellShippedAttrRegex = new Regex(
+            "(\\bdata-shipped\\s*=\\s*)([\"'])([^\"']*)\\2",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex FrameShellCatalogsAttrRegex = new Regex(
+            "(\\bdata-catalogs\\s*=\\s*)([\"'])([^\"']*)\\2",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static Dictionary<string, string> GetFrameShellFallbackMap(string lang)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(6, StringComparer.Ordinal);
+            if (string.Equals(lang, "zh-TW", StringComparison.Ordinal))
+            {
+                map["+AjSatu6Iu"] = "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}";
+                map["5oH9ivHQMl"] = "可讀取與修改";
+                map["LS8BpPL34g"] = "詳細資料";
+                map["ZtLZM0wAa4"] = "找不到相符的連接器";
+                map["phwbaFrIn9"] = "僅供讀取";
+                map["piImN8Yj4m"] = "此用量將計入你的使用量上限。";
+            }
+            else if (string.Equals(lang, "zh-HK", StringComparison.Ordinal))
+            {
+                map["+AjSatu6Iu"] = "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}";
+                map["5oH9ivHQMl"] = "可讀取及修改";
+                map["LS8BpPL34g"] = "詳情";
+                map["ZtLZM0wAa4"] = "找不到相符的連接器";
+                map["phwbaFrIn9"] = "只可讀取";
+                map["piImN8Yj4m"] = "此用量會計入你的使用量上限。";
+            }
+            else
+            {
+                map["+AjSatu6Iu"] = "{count, plural, one {允许 # 项权限} other {允许 # 项权限}}";
+                map["5oH9ivHQMl"] = "可以读取和修改";
+                map["LS8BpPL34g"] = "详情";
+                map["ZtLZM0wAa4"] = "未找到匹配的连接器";
+                map["phwbaFrIn9"] = "仅可读取";
+                map["piImN8Yj4m"] = "此用量会计入你的使用限额。";
+            }
+            return map;
+        }
+
+        private static bool IsZhLocaleCode(string code)
+        {
+            return string.Equals(code, "zh-CN", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(code, "zh-TW", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(code, "zh-HK", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool BytesEqual(byte[] a, byte[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
+
+        private static string PickReferenceFrameShellFileName(JsonObject dirFiles)
+        {
+            if (dirFiles == null) return null;
+            string[] preferred = new string[] { "en-US.json", "de-DE.json", "fr-FR.json", "ja-JP.json" };
+            for (int p = 0; p < preferred.Length; p++)
+            {
+                JsonObject cand = dirFiles.GetOrNull(preferred[p]) as JsonObject;
+                if (cand != null && !cand.ContainsKey("files") && !cand.ContainsKey("link") && !IsUnpacked(cand))
+                {
+                    return preferred[p];
+                }
+            }
+            string firstNonZh = null;
+            string firstAny = null;
+            for (int i = 0; i < dirFiles.Keys.Count; i++)
+            {
+                string name = dirFiles.Keys[i];
+                if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                JsonObject ch = dirFiles.Values[i] as JsonObject;
+                if (ch == null || ch.ContainsKey("files") || ch.ContainsKey("link") || IsUnpacked(ch)) continue;
+                if (firstAny == null || string.CompareOrdinal(name, firstAny) < 0) firstAny = name;
+                if (!name.StartsWith("zh-", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (firstNonZh == null || string.CompareOrdinal(name, firstNonZh) < 0) firstNonZh = name;
+                }
+            }
+            return firstNonZh ?? firstAny;
+        }
+
+        public static string BuildFrameShellCatalogJson(
+            string referenceJsonText,
+            string frontendPackJsonText,
+            string lang,
+            string enUsFallbackJsonText,
+            out int totalKeys,
+            out int translatedKeys)
+        {
+            JsonObject refObj = FastJson.Parse(referenceJsonText) as JsonObject;
+            JsonObject frontObj = FastJson.Parse(frontendPackJsonText) as JsonObject;
+            if (refObj == null || frontObj == null)
+                throw new InvalidOperationException("框架壳层或主词库 JSON 结构无效");
+
+            JsonObject enFallbackObj = null;
+            if (!string.IsNullOrEmpty(enUsFallbackJsonText))
+            {
+                try { enFallbackObj = FastJson.Parse(enUsFallbackJsonText) as JsonObject; }
+                catch { enFallbackObj = null; }
+            }
+
+            Dictionary<string, string> builtinFallback = GetFrameShellFallbackMap(lang);
+            JsonObject projected = new JsonObject(refObj.Count);
+            int total = 0;
+            int translated = 0;
+
+            for (int i = 0; i < refObj.Keys.Count; i++)
+            {
+                string key = refObj.Keys[i];
+                object refVal = refObj.Values[i];
+                total++;
+                object fv;
+                string fStr;
+                string bStr;
+                object ev;
+                if (frontObj.TryGet(key, out fv) && (fStr = fv as string) != null)
+                {
+                    projected.Set(key, fStr);
+                    translated++;
+                }
+                else if (builtinFallback.TryGetValue(key, out bStr))
+                {
+                    projected.Set(key, bStr);
+                    translated++;
+                }
+                else if (enFallbackObj != null && enFallbackObj.TryGet(key, out ev) && ev is string)
+                {
+                    projected.Set(key, ev);
+                }
+                else
+                {
+                    projected.Set(key, refVal);
+                }
+            }
+
+            totalKeys = total;
+            translatedKeys = translated;
+            return FastJson.Serialize(projected, referenceJsonText.Length + 4096);
+        }
+
+        public static string PatchFrameShellHtml(string htmlText, string lang, string catalogHash8)
+        {
+            if (string.IsNullOrEmpty(htmlText) || string.IsNullOrEmpty(lang) || string.IsNullOrEmpty(catalogHash8))
+                return htmlText;
+
+            return FrameShellMetaRegex.Replace(htmlText, delegate(Match metaMatch)
+            {
+                string tag = metaMatch.Value;
+                tag = FrameShellShippedAttrRegex.Replace(tag, delegate(Match m)
+                {
+                    string[] rawParts = m.Groups[3].Value.Split(',');
+                    List<string> items = new List<string>(rawParts.Length + 1);
+                    for (int i = 0; i < rawParts.Length; i++)
+                    {
+                        string p = rawParts[i].Trim();
+                        if (string.IsNullOrEmpty(p) || IsZhLocaleCode(p)) continue;
+                        items.Add(p);
+                    }
+                    items.Add(lang);
+                    return m.Groups[1].Value + m.Groups[2].Value + string.Join(",", items.ToArray()) + m.Groups[2].Value;
+                }, 1);
+
+                tag = FrameShellCatalogsAttrRegex.Replace(tag, delegate(Match m)
+                {
+                    string[] rawParts = m.Groups[3].Value.Split(',');
+                    List<string> items = new List<string>(rawParts.Length + 1);
+                    for (int i = 0; i < rawParts.Length; i++)
+                    {
+                        string p = rawParts[i].Trim();
+                        if (string.IsNullOrEmpty(p)) continue;
+                        int colon = p.IndexOf(':');
+                        string code = colon > 0 ? p.Substring(0, colon) : p;
+                        if (IsZhLocaleCode(code)) continue;
+                        items.Add(p);
+                    }
+                    items.Add(lang + ":" + catalogHash8);
+                    return m.Groups[1].Value + m.Groups[2].Value + string.Join(",", items.ToArray()) + m.Groups[2].Value;
+                }, 1);
+
+                return tag;
+            }, 1);
+        }
+
+        public static byte[] UpdateFrameShellManifest(byte[] manifestBytes, string lang, byte[] htmlBytes, byte[] sliceBytes)
+        {
+            JsonObject manifestObj = FastJson.Parse(Encoding.UTF8.GetString(manifestBytes)) as JsonObject;
+            if (manifestObj == null) throw new InvalidOperationException("shell-manifest.json 结构无效");
+            JsonObject filesObj = manifestObj.GetOrNull("files") as JsonObject;
+            if (filesObj == null) throw new InvalidOperationException("shell-manifest.json 缺少 files 字段");
+
+            string htmlHash = Sha256Hex(htmlBytes);
+            JsonObject htmlMeta = filesObj.GetOrNull("frame-shell.html") as JsonObject;
+            if (htmlMeta == null)
+            {
+                htmlMeta = new JsonObject(3);
+                htmlMeta.Set("contentType", "text/html; charset=utf-8");
+                filesObj.Set("frame-shell.html", htmlMeta);
+            }
+            htmlMeta.Set("bytes", (long)htmlBytes.Length);
+            htmlMeta.Set("sha256", htmlHash);
+
+            string sliceKey = "i18n/frame-shell/" + lang + ".json";
+            JsonObject sliceMeta = filesObj.GetOrNull(sliceKey) as JsonObject;
+            if (sliceMeta == null)
+            {
+                sliceMeta = new JsonObject(3);
+                filesObj.Set(sliceKey, sliceMeta);
+            }
+            sliceMeta.Set("bytes", (long)sliceBytes.Length);
+            sliceMeta.Set("contentType", "application/json; charset=utf-8");
+            sliceMeta.Set("sha256", Sha256Hex(sliceBytes));
+
+            return FastJson.SerializeToUtf8Bytes(manifestObj, manifestBytes.Length + 512);
+        }
+
+        private static string TryReadEntryUtf8FromAsar(string asarPath, string entryPath)
+        {
+            if (string.IsNullOrEmpty(asarPath) || !File.Exists(asarPath)) return null;
+            try
+            {
+                byte[] hb;
+                long ds;
+                long fl;
+                ReadRawHeader(asarPath, out hb, out ds, out fl);
+                JsonObject r = FastJson.Parse(Encoding.UTF8.GetString(hb)) as JsonObject;
+                if (r == null) return null;
+                JsonObject n = FindNode(r, entryPath);
+                if (n == null || n.ContainsKey("files") || n.ContainsKey("link") || IsUnpacked(n)) return null;
+                using (FileStream s = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    return Encoding.UTF8.GetString(ReadEntryFromStream(s, ds, fl, n, entryPath));
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static string ComputeShortSha256Hex(byte[] bytes)
+        {
+            return Sha256Hex(bytes).Substring(0, 8);
         }
 
         private sealed class UnchangedSpan
@@ -2034,6 +2402,33 @@ namespace ClaudeZh
             int blockSize,
             int maxWorkers)
         {
+            return PatchIonDistAsar(
+                asarPath, lang, baseLanguageList, languageListPattern,
+                frontendPackPath, statsigPackPath, localizedDynamicPath, hardcodedJsonPath,
+                slashMarker, slashModulePattern, slashAnchorPattern, null, slashReplacement,
+                null, slashSuffix, slashEncodedLabels, blockSize, maxWorkers);
+        }
+
+        public static IonDistPatchResult PatchIonDistAsar(
+            string asarPath,
+            string lang,
+            string baseLanguageList,
+            string languageListPattern,
+            string frontendPackPath,
+            string statsigPackPath,
+            string localizedDynamicPath,
+            string hardcodedJsonPath,
+            string slashMarker,
+            string slashModulePattern,
+            string slashAnchorPattern,
+            string slashAlreadyPatchedPattern,
+            string slashReplacement,
+            string slashFallbackAnchorsJson,
+            string slashSuffix,
+            string slashEncodedLabels,
+            int blockSize,
+            int maxWorkers)
+        {
             IonDistPatchResult result = new IonDistPatchResult();
             byte[] origHeaderBytes;
             long origDataStart;
@@ -2049,6 +2444,8 @@ namespace ClaudeZh
             string langAnchorNeedle = "\"en-US\",\"de-DE\",\"fr-FR\",\"ko-KR\",\"ja-JP\"";
             Regex slashModuleRe = new Regex(slashModulePattern, RegexOptions.Compiled);
             JsonObject slashExpectedLabels = FastJson.Parse(slashEncodedLabels) as JsonObject;
+            List<SlashAnchorSpec> slashAnchorSpecs = ParseSlashAnchorSpecs(
+                slashAnchorPattern, slashAlreadyPatchedPattern, slashReplacement, slashFallbackAnchorsJson);
 
             Dictionary<string, byte[]> upsertMap = new Dictionary<string, byte[]>(1024, StringComparer.Ordinal);
             List<string> modifiedExistingSet = new List<string>(1024);
@@ -2230,8 +2627,8 @@ namespace ClaudeZh
                     {
                         string st;
                         cur = ApplySlashCommandMenuText(
-                            cur, slashModuleRe, slashMarker, slashAnchorPattern,
-                            slashReplacement, slashSuffix, slashEncodedLabels, slashExpectedLabels, out st);
+                            cur, slashModuleRe, slashMarker, slashAnchorSpecs,
+                            slashSuffix, slashEncodedLabels, slashExpectedLabels, out st);
                         result.SlashStatus = st;
                     }
                     catch (Exception ex)
@@ -2275,14 +2672,15 @@ namespace ClaudeZh
                 }
 
                 JsonObject enUsNode = FindNode(root, "i18n/en-US.json");
+                string origEnUsText = null;
+                string overrideText = Encoding.UTF8.GetString(frontendPackBytes);
                 if (enUsNode != null && !enUsNode.ContainsKey("files") && !enUsNode.ContainsKey("link") && !IsUnpacked(enUsNode))
                 {
                     try
                     {
                         byte[] enUsBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, enUsNode, "i18n/en-US.json");
-                        string enUsText = Encoding.UTF8.GetString(enUsBytes);
-                        string overrideText = Encoding.UTF8.GetString(frontendPackBytes);
-                        LocaleMergeResult merged = LocaleMerger.Merge(enUsText, overrideText);
+                        origEnUsText = Encoding.UTF8.GetString(enUsBytes);
+                        LocaleMergeResult merged = LocaleMerger.Merge(origEnUsText, overrideText);
                         result.MergedLocaleEntries = merged.Changed;
                         if (merged.Changed > 0)
                         {
@@ -2293,6 +2691,60 @@ namespace ClaudeZh
                     catch (Exception ex)
                     {
                         result.MergeWarning = ex.Message;
+                    }
+                }
+
+                // 框架壳层（Frame Shell）独立国际化切片：仅当包内存在 frame-shell.html 与 i18n/frame-shell 时触发
+                JsonObject fsHtmlNode = FindNode(root, "frame-shell.html");
+                JsonObject fsDirNode = FindNode(root, "i18n/frame-shell");
+                if (fsHtmlNode != null && !fsHtmlNode.ContainsKey("files") && !fsHtmlNode.ContainsKey("link") && !IsUnpacked(fsHtmlNode) &&
+                    fsDirNode != null && fsDirNode.ContainsKey("files"))
+                {
+                    JsonObject fsDirFiles = fsDirNode.GetOrNull("files") as JsonObject;
+                    string refName = PickReferenceFrameShellFileName(fsDirFiles);
+                    if (!string.IsNullOrEmpty(refName))
+                    {
+                        JsonObject refNode = fsDirFiles.GetOrNull(refName) as JsonObject;
+                        byte[] refBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, refNode, "i18n/frame-shell/" + refName);
+                        int fsTotal;
+                        int fsTranslated;
+                        string sliceJson = BuildFrameShellCatalogJson(
+                            Encoding.UTF8.GetString(refBytes),
+                            overrideText,
+                            lang,
+                            origEnUsText,
+                            out fsTotal,
+                            out fsTranslated);
+                        byte[] sliceBytes = Utf8NoBom.GetBytes(sliceJson);
+                        string hash8 = Sha256Hex(sliceBytes).Substring(0, 8);
+                        string sliceRelPath = "i18n/frame-shell/" + lang + ".json";
+
+                        JsonObject existingSliceNode = fsDirFiles.GetOrNull(lang + ".json") as JsonObject;
+                        bool sliceChanged = true;
+                        if (existingSliceNode != null && !existingSliceNode.ContainsKey("files") && !existingSliceNode.ContainsKey("link") && !IsUnpacked(existingSliceNode))
+                        {
+                            byte[] existingSliceBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, existingSliceNode, sliceRelPath);
+                            sliceChanged = !BytesEqual(existingSliceBytes, sliceBytes);
+                        }
+                        if (sliceChanged)
+                        {
+                            upsertMap[sliceRelPath] = sliceBytes;
+                            if (existingSliceNode != null) modifiedExistingSet.Add(sliceRelPath);
+                        }
+
+                        byte[] origHtmlBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, fsHtmlNode, "frame-shell.html");
+                        string patchedHtml = PatchFrameShellHtml(Encoding.UTF8.GetString(origHtmlBytes), lang, hash8);
+                        byte[] patchedHtmlBytes = Utf8NoBom.GetBytes(patchedHtml);
+                        if (!BytesEqual(origHtmlBytes, patchedHtmlBytes))
+                        {
+                            upsertMap["frame-shell.html"] = patchedHtmlBytes;
+                            modifiedExistingSet.Add("frame-shell.html");
+                            result.FrameShellHtmlChanged = true;
+                        }
+
+                        result.FrameShellInstalled = true;
+                        result.FrameShellTotalKeys = fsTotal;
+                        result.FrameShellTranslatedKeys = fsTranslated;
                     }
                 }
             }
@@ -2463,10 +2915,21 @@ namespace ClaudeZh
 
         public static DesktopShellPatchPlan PrepareDesktopShellPatch(string asarPath, string desktopPackPath, string lang)
         {
+            return PrepareDesktopShellPatch(asarPath, desktopPackPath, lang, null, null);
+        }
+
+        public static DesktopShellPatchPlan PrepareDesktopShellPatch(
+            string asarPath,
+            string desktopPackPath,
+            string lang,
+            string frontendPackPath,
+            string enUsFallbackJson)
+        {
             DesktopShellPatchPlan plan = new DesktopShellPatchPlan
             {
                 AsarPath = asarPath,
-                Lang = lang
+                Lang = lang,
+                ExtraUpserts = new List<DesktopExtraUpsert>()
             };
 
             byte[] headerBytes;
@@ -2489,28 +2952,124 @@ namespace ClaudeZh
             }
 
             byte[] desktopBytes = File.ReadAllBytes(desktopPackPath);
-            try
+            int addedExtraEntries = 0;
+            using (FileStream fs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                byte[] enUsBytes;
-                using (FileStream fs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                try
                 {
-                    enUsBytes = ReadEntryFromStream(fs, dataStart, fileLength, baseNode, basePath);
+                    byte[] enUsBytes = ReadEntryFromStream(fs, dataStart, fileLength, baseNode, basePath);
+                    LocaleMergeResult merged = LocaleMerger.Merge(
+                        Encoding.UTF8.GetString(enUsBytes),
+                        Encoding.UTF8.GetString(desktopBytes));
+                    plan.MergedCount = merged.Changed;
+                    if (merged.Changed > 0)
+                    {
+                        plan.NewEnUsBytes = Utf8NoBom.GetBytes(merged.Json);
+                    }
                 }
-                LocaleMergeResult merged = LocaleMerger.Merge(
-                    Encoding.UTF8.GetString(enUsBytes),
-                    Encoding.UTF8.GetString(desktopBytes));
-                plan.MergedCount = merged.Changed;
-                if (merged.Changed > 0)
+                catch (Exception ex)
                 {
-                    plan.NewEnUsBytes = Utf8NoBom.GetBytes(merged.Json);
+                    plan.Skipped = true;
+                    plan.SkipReason = "invalid_json";
+                    plan.SkipError = ex.Message;
+                    return plan;
                 }
-            }
-            catch (Exception ex)
-            {
-                plan.Skipped = true;
-                plan.SkipReason = "invalid_json";
-                plan.SkipError = ex.Message;
-                return plan;
+
+                // 若 app.asar 含本地框架壳层目录（resources/frame/shell/），按键投影补全切片、注入元标签并同步清单哈希
+                if (!string.IsNullOrEmpty(frontendPackPath) && File.Exists(frontendPackPath))
+                {
+                    string fsHtmlRel = "resources/frame/shell/frame-shell.html";
+                    string fsDirRel = "resources/frame/shell/i18n/frame-shell";
+                    string fsManifestRel = "resources/frame/shell/shell-manifest.json";
+                    JsonObject fsHtmlNode = FindNode(root, fsHtmlRel);
+                    JsonObject fsDirNode = FindNode(root, fsDirRel);
+                    if (fsHtmlNode != null && !fsHtmlNode.ContainsKey("files") && !fsHtmlNode.ContainsKey("link") && !IsUnpacked(fsHtmlNode) &&
+                        fsDirNode != null && fsDirNode.ContainsKey("files"))
+                    {
+                        JsonObject fsDirFiles = fsDirNode.GetOrNull("files") as JsonObject;
+                        string refName = PickReferenceFrameShellFileName(fsDirFiles);
+                        if (!string.IsNullOrEmpty(refName))
+                        {
+                            JsonObject refNode = fsDirFiles.GetOrNull(refName) as JsonObject;
+                            byte[] refBytes = ReadEntryFromStream(fs, dataStart, fileLength, refNode, fsDirRel + "/" + refName);
+                            string frontendText = File.ReadAllText(frontendPackPath, Encoding.UTF8);
+
+                            string effectiveEnFallback = enUsFallbackJson;
+                            if (string.IsNullOrEmpty(effectiveEnFallback))
+                            {
+                                string siblingIon = Path.Combine(Path.GetDirectoryName(asarPath) ?? "", "ion-dist.asar");
+                                effectiveEnFallback = TryReadEntryUtf8FromAsar(siblingIon, "i18n/en-US.json");
+                            }
+
+                            int fsTotal;
+                            int fsTranslated;
+                            string sliceJson = BuildFrameShellCatalogJson(
+                                Encoding.UTF8.GetString(refBytes),
+                                frontendText,
+                                lang,
+                                effectiveEnFallback,
+                                out fsTotal,
+                                out fsTranslated);
+                            byte[] sliceBytes = Utf8NoBom.GetBytes(sliceJson);
+                            string hash8 = Sha256Hex(sliceBytes).Substring(0, 8);
+                            string sliceRel = fsDirRel + "/" + lang + ".json";
+
+                            JsonObject existingSliceNode = fsDirFiles.GetOrNull(lang + ".json") as JsonObject;
+                            bool isNewSlice = (existingSliceNode == null);
+                            bool sliceChanged = true;
+                            if (!isNewSlice && !existingSliceNode.ContainsKey("files") && !existingSliceNode.ContainsKey("link") && !IsUnpacked(existingSliceNode))
+                            {
+                                byte[] existingSliceBytes = ReadEntryFromStream(fs, dataStart, fileLength, existingSliceNode, sliceRel);
+                                sliceChanged = !BytesEqual(existingSliceBytes, sliceBytes);
+                            }
+                            if (sliceChanged)
+                            {
+                                plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                                {
+                                    RelPath = sliceRel,
+                                    Bytes = sliceBytes,
+                                    IsNewEntry = isNewSlice
+                                });
+                                if (isNewSlice) addedExtraEntries++;
+                            }
+
+                            byte[] origHtmlBytes = ReadEntryFromStream(fs, dataStart, fileLength, fsHtmlNode, fsHtmlRel);
+                            string patchedHtml = PatchFrameShellHtml(Encoding.UTF8.GetString(origHtmlBytes), lang, hash8);
+                            byte[] patchedHtmlBytes = Utf8NoBom.GetBytes(patchedHtml);
+                            if (!BytesEqual(origHtmlBytes, patchedHtmlBytes))
+                            {
+                                plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                                {
+                                    RelPath = fsHtmlRel,
+                                    Bytes = patchedHtmlBytes,
+                                    IsNewEntry = false
+                                });
+                                plan.FrameShellHtmlChanged = true;
+                            }
+
+                            JsonObject fsManifestNode = FindNode(root, fsManifestRel);
+                            if (fsManifestNode != null && !fsManifestNode.ContainsKey("files") && !fsManifestNode.ContainsKey("link") && !IsUnpacked(fsManifestNode))
+                            {
+                                byte[] origManifestBytes = ReadEntryFromStream(fs, dataStart, fileLength, fsManifestNode, fsManifestRel);
+                                byte[] updatedManifestBytes = UpdateFrameShellManifest(origManifestBytes, lang, patchedHtmlBytes, sliceBytes);
+                                if (!BytesEqual(origManifestBytes, updatedManifestBytes))
+                                {
+                                    plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                                    {
+                                        RelPath = fsManifestRel,
+                                        Bytes = updatedManifestBytes,
+                                        IsNewEntry = false
+                                    });
+                                    plan.FrameShellManifestUpdated = true;
+                                }
+                            }
+
+                            plan.FrameShellInstalled = true;
+                            plan.FrameShellTotalKeys = fsTotal;
+                            plan.FrameShellTranslatedKeys = fsTranslated;
+                        }
+                    }
+                }
             }
 
             string localePath = "resources/i18n/" + lang + ".json";
@@ -2525,8 +3084,8 @@ namespace ClaudeZh
             plan.Header = root;
             plan.OldDataStart = dataStart;
             plan.OldPayloadLength = fileLength - dataStart;
-            plan.ExpectedEntryCount = paths.Count + (plan.AddLocaleEntry ? 1 : 0);
-            plan.NeedsWrite = (plan.MergedCount > 0) || plan.AddLocaleEntry;
+            plan.ExpectedEntryCount = paths.Count + (plan.AddLocaleEntry ? 1 : 0) + addedExtraEntries;
+            plan.NeedsWrite = (plan.MergedCount > 0) || plan.AddLocaleEntry || (plan.ExtraUpserts.Count > 0);
             return plan;
         }
 
@@ -2535,7 +3094,12 @@ namespace ClaudeZh
             DesktopShellPatchResult res = new DesktopShellPatchResult
             {
                 MergedCount = plan.MergedCount,
-                AddedLocale = plan.AddLocaleEntry
+                AddedLocale = plan.AddLocaleEntry,
+                FrameShellInstalled = plan.FrameShellInstalled,
+                FrameShellTotalKeys = plan.FrameShellTotalKeys,
+                FrameShellTranslatedKeys = plan.FrameShellTranslatedKeys,
+                FrameShellHtmlChanged = plan.FrameShellHtmlChanged,
+                FrameShellManifestUpdated = plan.FrameShellManifestUpdated
             };
             if (!plan.NeedsWrite) return res;
             if (plan.OldPayloadLength < 0) throw new InvalidOperationException("app.asar 长度异常: " + plan.AsarPath);
@@ -2561,6 +3125,30 @@ namespace ClaudeZh
                 newNode.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
                 newNode.Set("integrity", ComputeIntegrity(plan.NewLocaleBytes, blockSize));
                 parentFiles.Set(plan.Lang + ".json", newNode);
+                appendOffset += plan.NewLocaleBytes.Length;
+            }
+
+            if (plan.ExtraUpserts != null && plan.ExtraUpserts.Count > 0)
+            {
+                for (int i = 0; i < plan.ExtraUpserts.Count; i++)
+                {
+                    DesktopExtraUpsert up = plan.ExtraUpserts[i];
+                    int slash = up.RelPath.LastIndexOf('/');
+                    string dirPath = slash > 0 ? up.RelPath.Substring(0, slash) : "";
+                    string fileName = slash >= 0 ? up.RelPath.Substring(slash + 1) : up.RelPath;
+                    JsonObject dirNode = EnsureDirectoryNode(plan.Header, dirPath);
+                    JsonObject dirFiles = dirNode.GetOrNull("files") as JsonObject;
+                    JsonObject node = dirFiles.GetOrNull(fileName) as JsonObject;
+                    if (node == null)
+                    {
+                        node = new JsonObject(3);
+                        dirFiles.Set(fileName, node);
+                    }
+                    node.Set("size", (long)up.Bytes.Length);
+                    node.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
+                    node.Set("integrity", ComputeIntegrity(up.Bytes, blockSize));
+                    appendOffset += up.Bytes.Length;
+                }
             }
 
             byte[] newHeaderBytes = FastJson.SerializeToUtf8Bytes(plan.Header, 655360);
@@ -2593,6 +3181,14 @@ namespace ClaudeZh
                     if (plan.AddLocaleEntry && plan.NewLocaleBytes != null && plan.NewLocaleBytes.Length > 0)
                     {
                         dstFs.Write(plan.NewLocaleBytes, 0, plan.NewLocaleBytes.Length);
+                    }
+                    if (plan.ExtraUpserts != null && plan.ExtraUpserts.Count > 0)
+                    {
+                        for (int i = 0; i < plan.ExtraUpserts.Count; i++)
+                        {
+                            byte[] b = plan.ExtraUpserts[i].Bytes;
+                            if (b != null && b.Length > 0) dstFs.Write(b, 0, b.Length);
+                        }
                     }
                 }
 
@@ -4494,6 +5090,20 @@ function Invoke-ZeroDiskFrontendPatch {
     $encodedLabels = ConvertTo-Json -InputObject $orderedLabels -Compress -Depth 3
     $encodedLabels = $encodedLabels.Replace([string][char]0x2028, ([string][char]92 + 'u2028')).Replace([string][char]0x2029, ([string][char]92 + 'u2029'))
 
+    $slashAlreadyPatched = ""
+    if ($slashConfig.Profile.PSObject.Properties['already_patched_pattern'] -and $slashConfig.Profile.already_patched_pattern) {
+        $slashAlreadyPatched = [string]$slashConfig.Profile.already_patched_pattern
+    }
+    $slashFallbackJson = ""
+    if ($slashConfig.Profile.PSObject.Properties['fallback_anchors'] -and $slashConfig.Profile.fallback_anchors) {
+        $fbItems = @($slashConfig.Profile.fallback_anchors)
+        if ($fbItems.Count -eq 1) {
+            $slashFallbackJson = "[" + (ConvertTo-Json -InputObject $fbItems[0] -Compress -Depth 4) + "]"
+        } elseif ($fbItems.Count -gt 1) {
+            $slashFallbackJson = ConvertTo-Json -InputObject $fbItems -Compress -Depth 4
+        }
+    }
+
     $workers = [Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, 12))
     Write-Host "  [进度] 正在内存流水线修补 ion-dist.asar（$workers 线程 Aho-Corasick 零漂移引擎）..." -ForegroundColor DarkGray
 
@@ -4509,7 +5119,9 @@ function Invoke-ZeroDiskFrontendPatch {
         [string]$slashConfig.Profile.marker,
         [string]$slashConfig.Profile.module_pattern,
         [string]$slashConfig.Profile.anchor_pattern,
+        $slashAlreadyPatched,
         [string]$slashConfig.Profile.replacement,
+        $slashFallbackJson,
         [string]$slashConfig.Profile.suffix,
         $encodedLabels,
         $AsarIntegrityBlockSize,
@@ -4520,6 +5132,9 @@ function Invoke-ZeroDiskFrontendPatch {
     Write-Host "  installed ion-dist/i18n/statsig/$Lang.json" -ForegroundColor Green
     if ($res.DynamicInstalled) {
         Write-Host "  installed ion-dist/i18n/dynamic/$Lang.json" -ForegroundColor Green
+    }
+    if ($res.FrameShellInstalled) {
+        Write-Host "  installed ion-dist/i18n/frame-shell/$Lang.json（$($res.FrameShellTranslatedKeys)/$($res.FrameShellTotalKeys) 条已翻译）" -ForegroundColor Green
     }
     Write-Host "  语言白名单注册：更新 $($res.RegisterChanged) 个文件，已注册 $($res.RegisterAlready) 个文件（共扫描 $($res.TotalJsFiles) 个前端脚本）" -ForegroundColor Green
     Write-Host "  patched hardcoded frontend strings: $($res.HardcodedReplacements) replacements in $($res.HardcodedFiles) files" -ForegroundColor Green
@@ -4939,11 +5554,87 @@ function Merge-LocaleOverride {
     return $merged.Changed
 }
 
+function Install-FrameShellLocale {
+    param(
+        [string]$ResourcesPath,
+        [string]$FrontendPackPath,
+        [string]$Lang
+    )
+
+    $htmlPath = Join-Path $ResourcesPath "ion-dist\frame-shell.html"
+    $fsDir = Join-Path $ResourcesPath "ion-dist\i18n\frame-shell"
+    if (-not (Test-Path -LiteralPath $htmlPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $fsDir -PathType Container)) {
+        return $false
+    }
+    if (-not $FrontendPackPath -or -not (Test-Path -LiteralPath $FrontendPackPath -PathType Leaf)) {
+        return $false
+    }
+
+    # 优先挑选官方非中文切片作为键集参考，确保二次重跑基准稳定。
+    $refFile = $null
+    foreach ($pref in @("en-US.json", "de-DE.json", "fr-FR.json", "ja-JP.json")) {
+        $cand = Join-Path $fsDir $pref
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $refFile = $cand
+            break
+        }
+    }
+    if (-not $refFile) {
+        $allJson = @(Get-ChildItem -LiteralPath $fsDir -Filter "*.json" -File | Sort-Object Name)
+        $nonZh = @($allJson | Where-Object { -not $_.Name.StartsWith("zh-", [StringComparison]::OrdinalIgnoreCase) })
+        if ($nonZh.Count -gt 0) { $refFile = $nonZh[0].FullName }
+        elseif ($allJson.Count -gt 0) { $refFile = $allJson[0].FullName }
+    }
+    if (-not $refFile) {
+        return $false
+    }
+
+    [void](Initialize-ClaudeZhFastEngine)
+    $refText = [IO.File]::ReadAllText($refFile, [Text.Encoding]::UTF8)
+    $frontendText = [IO.File]::ReadAllText($FrontendPackPath, [Text.Encoding]::UTF8)
+    $enUsPath = Join-Path $ResourcesPath "ion-dist\i18n\en-US.json"
+    $enUsFallback = if (Test-Path -LiteralPath $enUsPath -PathType Leaf) {
+        [IO.File]::ReadAllText($enUsPath, [Text.Encoding]::UTF8)
+    } else {
+        $null
+    }
+
+    $totalKeys = 0
+    $translatedKeys = 0
+    $sliceJson = [ClaudeZh.ZeroDiskAsarEngine]::BuildFrameShellCatalogJson(
+        $refText, $frontendText, $Lang, $enUsFallback, [ref]$totalKeys, [ref]$translatedKeys)
+    $sliceBytes = $Utf8NoBom.GetBytes($sliceJson)
+    $hash8 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex($sliceBytes)
+
+    $targetSlicePath = Join-Path $fsDir "$Lang.json"
+    $writeSlice = $true
+    if (Test-Path -LiteralPath $targetSlicePath -PathType Leaf) {
+        $existingText = [IO.File]::ReadAllText($targetSlicePath, [Text.Encoding]::UTF8)
+        if ([string]::Equals($existingText, $sliceJson, [StringComparison]::Ordinal)) {
+            $writeSlice = $false
+        }
+    }
+    if ($writeSlice) {
+        [IO.File]::WriteAllBytes($targetSlicePath, $sliceBytes)
+    }
+
+    $origHtml = [IO.File]::ReadAllText($htmlPath, [Text.Encoding]::UTF8)
+    $patchedHtml = [ClaudeZh.ZeroDiskAsarEngine]::PatchFrameShellHtml($origHtml, $Lang, $hash8)
+    if (-not [string]::Equals($origHtml, $patchedHtml, [StringComparison]::Ordinal)) {
+        Backup-ModifiedFile $ResourcesPath $htmlPath
+        [IO.File]::WriteAllText($htmlPath, $patchedHtml, $Utf8NoBom)
+    }
+    Write-Host "  installed ion-dist/i18n/frame-shell/$Lang.json（$translatedKeys/$totalKeys 条已翻译）" -ForegroundColor Green
+    return $true
+}
+
 function Patch-DesktopShellLocale {
     param(
         [string]$ResourcesPath,
         [string]$Lang,
-        [switch]$DeferIntegritySync
+        [switch]$DeferIntegritySync,
+        [string]$FrontendPackPath = ""
     )
 
     $script:LastDesktopShellChanged = 0
@@ -4964,9 +5655,22 @@ function Patch-DesktopShellLocale {
         return
     }
 
+    if (-not $FrontendPackPath) {
+        $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+        $candidateFront = Join-Path (Split-Path -Parent $scriptDir) "resources\frontend-$Lang.json"
+        if (Test-Path -LiteralPath $candidateFront -PathType Leaf) {
+            $FrontendPackPath = $candidateFront
+        }
+    }
+    $enUsFallback = $null
+    $dirEnUsPath = Join-Path $ResourcesPath "ion-dist\i18n\en-US.json"
+    if (Test-Path -LiteralPath $dirEnUsPath -PathType Leaf) {
+        $enUsFallback = [IO.File]::ReadAllText($dirEnUsPath, [Text.Encoding]::UTF8)
+    }
+
     $basePath = "resources/i18n/en-US.json"
     [void](Initialize-ClaudeZhFastEngine)
-    $plan = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch($asarPath, $desktopPack, $Lang)
+    $plan = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch($asarPath, $desktopPack, $Lang, $FrontendPackPath, $enUsFallback)
     if ($plan.Skipped) {
         if ($plan.SkipReason -eq "missing_base") {
             Write-Host "  [提示] app.asar 内未找到 $basePath，当前版本可能不读取壳层词库，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
@@ -4990,6 +5694,10 @@ function Patch-DesktopShellLocale {
         }
         if ($res.AddedLocale) {
             Write-Host "  app.asar 已补入主进程词库 resources/i18n/$Lang.json" -ForegroundColor Green
+            $changed = $changed + 1
+        }
+        if ($res.FrameShellInstalled) {
+            Write-Host "  app.asar 已补入框架壳层切片 resources/frame/shell/i18n/frame-shell/$Lang.json（$($res.FrameShellTranslatedKeys)/$($res.FrameShellTotalKeys) 条已翻译）" -ForegroundColor Green
             $changed = $changed + 1
         }
         Write-InstallElapsed "单遍差量更新 app.asar"
@@ -5831,13 +6539,53 @@ function Get-SlashCommandGlossConfig {
     return @{ Profile = $profile; Labels = $labels }
 }
 
+function Get-SlashAnchorSpecs {
+    param($Profile)
+
+    $specs = New-Object System.Collections.Generic.List[object]
+    $primaryRep = [string]$Profile.replacement
+    if ($Profile.PSObject.Properties['anchor_pattern'] -and $Profile.anchor_pattern) {
+        $ap = [string]$Profile.anchor_pattern
+        $app = if ($Profile.PSObject.Properties['already_patched_pattern'] -and $Profile.already_patched_pattern) {
+            [string]$Profile.already_patched_pattern
+        } else {
+            $idx = $ap.IndexOf('children:', [StringComparison]::Ordinal)
+            if ($idx -ge 0) { $ap.Substring(0, $idx) + 'children:\[' + $ap.Substring($idx + 9) } else { $ap }
+        }
+        $specs.Add([pscustomobject]@{
+            anchor_pattern = $ap
+            already_patched_pattern = $app
+            replacement = $primaryRep
+        })
+    }
+    if ($Profile.PSObject.Properties['fallback_anchors'] -and $Profile.fallback_anchors) {
+        foreach ($fb in @($Profile.fallback_anchors)) {
+            if ($null -eq $fb -or -not $fb.PSObject.Properties['anchor_pattern'] -or -not $fb.anchor_pattern) { continue }
+            $ap = [string]$fb.anchor_pattern
+            $app = if ($fb.PSObject.Properties['already_patched_pattern'] -and $fb.already_patched_pattern) {
+                [string]$fb.already_patched_pattern
+            } else {
+                $idx = $ap.IndexOf('children:', [StringComparison]::Ordinal)
+                if ($idx -ge 0) { $ap.Substring(0, $idx) + 'children:\[' + $ap.Substring($idx + 9) } else { $ap }
+            }
+            $rep = if ($fb.PSObject.Properties['replacement'] -and $fb.replacement) { [string]$fb.replacement } else { $primaryRep }
+            $specs.Add([pscustomobject]@{
+                anchor_pattern = $ap
+                already_patched_pattern = $app
+                replacement = $rep
+            })
+        }
+    }
+    return $specs
+}
+
 function Get-SlashGlossReplacement {
-    param($Match, $Profile, [switch]$Patched)
+    param($Match, $ReplacementTemplate, [switch]$Patched)
 
     $original = $Match.Value.Substring($Match.Value.IndexOf(':') + 1).TrimStart()
-    if ($Patched) { $original = $original.Substring(1) }
+    if ($Patched) { $original = $original.Substring(1).TrimStart() }
     $values = @{ '__ORIGINAL__' = $original; '__ITEM__' = $Match.Groups[3].Value; '__JSX__' = $Match.Groups[1].Value }
-    return [regex]::Replace($Profile.replacement, '__ORIGINAL__|__ITEM__|__JSX__', { param($token) $values[$token.Value] })
+    return [regex]::Replace([string]$ReplacementTemplate, '__ORIGINAL__|__ITEM__|__JSX__', { param($token) $values[$token.Value] })
 }
 
 function Convert-SlashCommandMenuText {
@@ -5845,6 +6593,10 @@ function Convert-SlashCommandMenuText {
 
     if (-not [regex]::IsMatch($Text, $Profile.module_pattern)) {
         throw 'SlashCommandMenuPopupBody export not found'
+    }
+    $specs = Get-SlashAnchorSpecs $Profile
+    if ($specs.Count -eq 0) {
+        throw 'Expected exactly one slash menu label anchor'
     }
     $keys = [string[]]@($Labels.PSObject.Properties.Name)
     [array]::Sort($keys, [StringComparer]::Ordinal)
@@ -5869,13 +6621,23 @@ function Convert-SlashCommandMenuText {
             throw 'Unrecognized existing slash command helper'
         }
         $previous = $tail.Substring($left.Length, $tail.Length - $left.Length - $right.Length) | ConvertFrom-Json
-        $pattern = $Profile.anchor_pattern.Replace('children:', 'children:\[')
-        $anchors = [regex]::Matches($body, $pattern)
-        if ($anchors.Count -ne 1) { throw 'Existing slash menu row is missing or ambiguous' }
-        $replacement = Get-SlashGlossReplacement $anchors[0] $Profile -Patched
-        $start = $anchors[0].Index
-        if ($body.Length -lt $start + $replacement.Length -or $body.Substring($start, $replacement.Length) -cne $replacement) {
-            throw 'Existing slash menu row does not match the patch'
+        $rowMatched = $false
+        $hadMismatch = $false
+        foreach ($spec in $specs) {
+            $anchors = [regex]::Matches($body, $spec.already_patched_pattern)
+            if ($anchors.Count -eq 0) { continue }
+            if ($anchors.Count -gt 1) { throw 'Existing slash menu row is missing or ambiguous' }
+            $replacement = Get-SlashGlossReplacement $anchors[0] $spec.replacement -Patched
+            $start = $anchors[0].Index
+            if ($body.Length -ge $start + $replacement.Length -and $body.Substring($start, $replacement.Length) -ceq $replacement) {
+                $rowMatched = $true
+                break
+            }
+            $hadMismatch = $true
+        }
+        if (-not $rowMatched) {
+            if ($hadMismatch) { throw 'Existing slash menu row does not match the patch' }
+            throw 'Existing slash menu row is missing or ambiguous'
         }
         $same = @($previous.PSObject.Properties).Count -eq $keys.Count
         foreach ($key in $keys) {
@@ -5888,14 +6650,22 @@ function Convert-SlashCommandMenuText {
     if ($Text.Contains('__claudeZhSlashGloss') -or $Text.Contains('__claudeZhSlashLabels')) {
         throw 'Slash command helper name already exists'
     }
-    $anchors = [regex]::Matches($Text, $Profile.anchor_pattern)
-    if ($anchors.Count -ne 1) { throw 'Expected exactly one slash menu label anchor' }
-    $anchor = $anchors[0]
-    if (-not [regex]::IsMatch($Text, [regex]::Escape($anchor.Groups[3].Value) + '\.type\s*===\s*"skill"')) {
+    $matchedAnchor = $null
+    $matchedSpec = $null
+    foreach ($spec in $specs) {
+        $anchors = [regex]::Matches($Text, $spec.anchor_pattern)
+        if ($anchors.Count -eq 0) { continue }
+        if ($anchors.Count -gt 1) { throw 'Expected exactly one slash menu label anchor' }
+        $matchedAnchor = $anchors[0]
+        $matchedSpec = $spec
+        break
+    }
+    if ($null -eq $matchedAnchor -or $null -eq $matchedSpec) { throw 'Expected exactly one slash menu label anchor' }
+    if (-not [regex]::IsMatch($Text, [regex]::Escape($matchedAnchor.Groups[3].Value) + '\.type\s*===\s*"skill"')) {
         throw 'Slash menu skill row not found'
     }
-    $replacement = Get-SlashGlossReplacement $anchor $Profile
-    $updated = $Text.Substring(0, $anchor.Index) + $replacement + $Text.Substring($anchor.Index + $anchor.Length)
+    $replacement = Get-SlashGlossReplacement $matchedAnchor $matchedSpec.replacement
+    $updated = $Text.Substring(0, $matchedAnchor.Index) + $replacement + $Text.Substring($matchedAnchor.Index + $matchedAnchor.Length)
     return @{ Text = $updated + $suffix; Status = 'updated' }
 }
 
@@ -6844,14 +7614,17 @@ function Remove-LanguageFiles {
         (Join-Path $ResourcesPath "zh-CN.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\statsig\zh-CN.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\dynamic\zh-CN.json"),
+        (Join-Path $ResourcesPath "ion-dist\i18n\frame-shell\zh-CN.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\zh-TW.json"),
         (Join-Path $ResourcesPath "zh-TW.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\statsig\zh-TW.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\dynamic\zh-TW.json"),
+        (Join-Path $ResourcesPath "ion-dist\i18n\frame-shell\zh-TW.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\zh-HK.json"),
         (Join-Path $ResourcesPath "zh-HK.json"),
         (Join-Path $ResourcesPath "ion-dist\i18n\statsig\zh-HK.json"),
-        (Join-Path $ResourcesPath "ion-dist\i18n\dynamic\zh-HK.json")
+        (Join-Path $ResourcesPath "ion-dist\i18n\dynamic\zh-HK.json"),
+        (Join-Path $ResourcesPath "ion-dist\i18n\frame-shell\zh-HK.json")
     )
 
     $failed = @()
@@ -7097,7 +7870,7 @@ function Install-WindowsLanguagePack {
             Write-Step "[5/7] 注册中文语言"
             Write-Step "[6/7] 汉化硬编码界面文本"
             Invoke-ZeroDiskFrontendPatch $patchTarget $pack $LanguageCode
-            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"]
             Sync-ClaudeExeAsarIntegrity $resourcesPath
             Close-FrontendPatchTarget $patchTarget
             $usedAsarFrontend = $true
@@ -7114,12 +7887,13 @@ function Install-WindowsLanguagePack {
             Patch-HardcodedFrontendStrings $resourcesPath $LanguageCode
             Patch-SlashCommandMenu $resourcesPath $LanguageCode
             Patch-LanguageDisplayNames $resourcesPath
+            [void](Install-FrameShellLocale $resourcesPath $pack["Frontend"] $LanguageCode)
             # 前端同样固定加载 en-US 词库，把中文词库合并进去才能覆盖仅存在于词库的文案。
             $mergedFrontend = Merge-LocaleOverride (Join-Path $resourcesPath "ion-dist\i18n") $LanguageCode
             if ($mergedFrontend -gt 0) {
                 Write-Host "  ion-dist.asar 已把 $LanguageCode 词库覆盖进 i18n/en-US.json（$mergedFrontend 条）" -ForegroundColor Green
             }
-            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"]
             Complete-FrontendPatchTarget $patchTarget
             if ($patchTarget.Mode -ne "Asar" -and $script:LastDesktopShellChanged -gt 0) {
                 Sync-ClaudeExeAsarIntegrity $resourcesPath

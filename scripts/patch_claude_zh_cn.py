@@ -514,12 +514,57 @@ def load_slash_command_gloss_config(lang_code: str) -> tuple[dict[str, Any], dic
     return profile, labels
 
 
-def _slash_gloss_replacement(match: re.Match[str], profile: dict[str, Any], patched: bool = False) -> str:
+def _slash_anchor_specs(profile: dict[str, Any]) -> list[dict[str, str]]:
+    """构造斜杠命令菜单的候选锚点列表（主锚点优先，随后按序回退 fallback_anchors）。"""
+    specs: list[dict[str, str]] = []
+    primary_rep = str(profile.get("replacement", ""))
+    primary_anchor = profile.get("anchor_pattern")
+    if isinstance(primary_anchor, str) and primary_anchor:
+        primary_patched = profile.get("already_patched_pattern")
+        specs.append(
+            {
+                "anchor_pattern": primary_anchor,
+                "already_patched_pattern": (
+                    primary_patched
+                    if isinstance(primary_patched, str) and primary_patched
+                    else primary_anchor.replace("children:", r"children:\[", 1)
+                ),
+                "replacement": primary_rep,
+            }
+        )
+    fallbacks = profile.get("fallback_anchors")
+    if isinstance(fallbacks, list):
+        for item in fallbacks:
+            if not isinstance(item, dict):
+                continue
+            ap = item.get("anchor_pattern")
+            if not isinstance(ap, str) or not ap:
+                continue
+            app = item.get("already_patched_pattern")
+            rep = item.get("replacement")
+            specs.append(
+                {
+                    "anchor_pattern": ap,
+                    "already_patched_pattern": (
+                        app
+                        if isinstance(app, str) and app
+                        else ap.replace("children:", r"children:\[", 1)
+                    ),
+                    "replacement": rep if isinstance(rep, str) and rep else primary_rep,
+                }
+            )
+    return specs
+
+
+def _slash_gloss_replacement(
+    match: re.Match[str], replacement_template: dict[str, Any] | str, patched: bool = False
+) -> str:
+    template = replacement_template["replacement"] if isinstance(replacement_template, dict) else replacement_template
     original = match.group(0).split(":", 1)[1].lstrip()
     if patched:
-        original = original[1:]
+        original = original[1:].lstrip()
     values = {"__ORIGINAL__": original, "__ITEM__": match.group(3), "__JSX__": match.group(1)}
-    return re.sub(r"__ORIGINAL__|__ITEM__|__JSX__", lambda token: values[token.group(0)], profile["replacement"])
+    return re.sub(r"__ORIGINAL__|__ITEM__|__JSX__", lambda token: values[token.group(0)], template)
 
 
 def replace_slash_command_menu_text(
@@ -528,6 +573,9 @@ def replace_slash_command_menu_text(
     """只修改真实菜单行的显示层，不修改 label、命令 ID、搜索和点击回调。"""
     if not re.search(profile["module_pattern"], text):
         raise ValueError("SlashCommandMenuPopupBody export not found")
+    specs = _slash_anchor_specs(profile)
+    if not specs:
+        raise ValueError("Expected exactly one slash menu label anchor")
     marker = profile["marker"]
     encoded = json.dumps(labels, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     encoded = encoded.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
@@ -543,27 +591,50 @@ def replace_slash_command_menu_text(
             previous_labels = json.loads(tail[len(left):len(tail) - len(right)])
         except json.JSONDecodeError as exc:
             raise ValueError("Invalid existing slash command catalog") from exc
-        pattern = profile["anchor_pattern"].replace("children:", r"children:\[", 1)
-        matches = list(re.finditer(pattern, body))
-        if len(matches) != 1:
+        row_matched = False
+        had_mismatch = False
+        for spec in specs:
+            matches = list(re.finditer(spec["already_patched_pattern"], body))
+            if not matches:
+                continue
+            if len(matches) > 1:
+                raise ValueError("Existing slash menu row is missing or ambiguous")
+            replacement = _slash_gloss_replacement(matches[0], spec["replacement"], patched=True)
+            start = matches[0].start()
+            if body[start:start + len(replacement)] == replacement:
+                row_matched = True
+                break
+            had_mismatch = True
+        if not row_matched:
+            if had_mismatch:
+                raise ValueError("Existing slash menu row does not match the patch")
             raise ValueError("Existing slash menu row is missing or ambiguous")
-        replacement = _slash_gloss_replacement(matches[0], profile, patched=True)
-        start = matches[0].start()
-        if body[start:start + len(replacement)] != replacement:
-            raise ValueError("Existing slash menu row does not match the patch")
         if previous_labels == labels:
             return text, "already"
         return body + suffix, "updated"
 
     if "__claudeZhSlashGloss" in text or "__claudeZhSlashLabels" in text:
         raise ValueError("Slash command helper name already exists")
-    matches = list(re.finditer(profile["anchor_pattern"], text))
-    if len(matches) != 1:
+    matched_anchor: re.Match[str] | None = None
+    matched_spec: dict[str, str] | None = None
+    for spec in specs:
+        matches = list(re.finditer(spec["anchor_pattern"], text))
+        if not matches:
+            continue
+        if len(matches) > 1:
+            raise ValueError("Expected exactly one slash menu label anchor")
+        matched_anchor = matches[0]
+        matched_spec = spec
+        break
+    if matched_anchor is None or matched_spec is None:
         raise ValueError("Expected exactly one slash menu label anchor")
-    match = matches[0]
-    if not re.search(re.escape(match.group(3)) + r'\.type\s*===\s*"skill"', text):
+    if not re.search(re.escape(matched_anchor.group(3)) + r'\.type\s*===\s*"skill"', text):
         raise ValueError("Slash menu skill row not found")
-    updated = text[:match.start()] + _slash_gloss_replacement(match, profile) + text[match.end():]
+    updated = (
+        text[:matched_anchor.start()]
+        + _slash_gloss_replacement(matched_anchor, matched_spec["replacement"])
+        + text[matched_anchor.end():]
+    )
     return updated + suffix, "updated"
 
 
@@ -671,8 +742,7 @@ def asar_header_hash(header_string: str) -> str:
     return hashlib.sha256(header_string.encode("utf-8")).hexdigest()
 
 
-def _asar_integrity(path: Path) -> dict[str, Any]:
-    data = path.read_bytes()
+def _asar_bytes_integrity(data: bytes) -> dict[str, Any]:
     blocks = [
         hashlib.sha256(data[offset : offset + ASAR_INTEGRITY_BLOCK_SIZE]).hexdigest()
         for offset in range(0, len(data), ASAR_INTEGRITY_BLOCK_SIZE)
@@ -685,6 +755,10 @@ def _asar_integrity(path: Path) -> dict[str, Any]:
         "blockSize": ASAR_INTEGRITY_BLOCK_SIZE,
         "blocks": blocks,
     }
+
+
+def _asar_integrity(path: Path) -> dict[str, Any]:
+    return _asar_bytes_integrity(path.read_bytes())
 
 
 def extract_asar(asar_path: Path, destination: Path, unpacked: set[str] | None = None) -> None:
@@ -1104,6 +1178,349 @@ def install_dynamic_locale(app: Path, lang_code: str) -> None:
     localized = RESOURCES / f"dynamic-{lang_code}.json"
     shutil.copy2(localized if localized.exists() else source, dynamic_dir / f"{lang_code}.json")
     print(f"Installed frontend dynamic {lang_code} resource")
+
+
+FRAME_SHELL_FALLBACK_TRANSLATIONS: dict[str, dict[str, str]] = {
+    "zh-CN": {
+        "+AjSatu6Iu": "{count, plural, one {允许 # 项权限} other {允许 # 项权限}}",
+        "5oH9ivHQMl": "可以读取和修改",
+        "LS8BpPL34g": "详情",
+        "ZtLZM0wAa4": "未找到匹配的连接器",
+        "phwbaFrIn9": "仅可读取",
+        "piImN8Yj4m": "此用量会计入你的使用限额。",
+    },
+    "zh-TW": {
+        "+AjSatu6Iu": "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}",
+        "5oH9ivHQMl": "可讀取與修改",
+        "LS8BpPL34g": "詳細資料",
+        "ZtLZM0wAa4": "找不到相符的連接器",
+        "phwbaFrIn9": "僅供讀取",
+        "piImN8Yj4m": "此用量將計入你的使用量上限。",
+    },
+    "zh-HK": {
+        "+AjSatu6Iu": "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}",
+        "5oH9ivHQMl": "可讀取及修改",
+        "LS8BpPL34g": "詳情",
+        "ZtLZM0wAa4": "找不到相符的連接器",
+        "phwbaFrIn9": "只可讀取",
+        "piImN8Yj4m": "此用量會計入你的使用量上限。",
+    },
+}
+
+_FRAME_SHELL_META_RE = re.compile(
+    r"""<meta\b[^>]*\bname\s*=\s*(["'])frame-shell-i18n\1[^>]*>""",
+    re.IGNORECASE,
+)
+_FRAME_SHELL_SHIPPED_RE = re.compile(
+    r"""(\bdata-shipped\s*=\s*)(["'])([^"']*)\2""",
+    re.IGNORECASE,
+)
+_FRAME_SHELL_CATALOGS_RE = re.compile(
+    r"""(\bdata-catalogs\s*=\s*)(["'])([^"']*)\2""",
+    re.IGNORECASE,
+)
+
+
+def _is_zh_locale_code(code: str) -> bool:
+    return code.lower() in {"zh-cn", "zh-tw", "zh-hk"}
+
+
+def pick_reference_frame_shell_name(names: list[str]) -> str | None:
+    """从框架壳层切片目录挑选参考语言文件名（优先官方非中文切片）。"""
+    json_names = [n for n in names if n.lower().endswith(".json")]
+    if not json_names:
+        return None
+    for preferred in ("en-US.json", "de-DE.json", "fr-FR.json", "ja-JP.json"):
+        if preferred in json_names:
+            return preferred
+    non_zh = sorted(n for n in json_names if not n.lower().startswith("zh-"))
+    return non_zh[0] if non_zh else sorted(json_names)[0]
+
+
+def build_frame_shell_catalog(
+    reference_map: dict[str, Any],
+    frontend_pack: dict[str, Any],
+    lang_code: str,
+    en_us_fallback: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int, int]:
+    """按参考切片键集合，从主词库投影生成框架壳层切片，确保零缺键。"""
+    builtin = FRAME_SHELL_FALLBACK_TRANSLATIONS.get(lang_code, FRAME_SHELL_FALLBACK_TRANSLATIONS["zh-CN"])
+    projected: dict[str, Any] = {}
+    translated = 0
+    for key, ref_val in reference_map.items():
+        if key in frontend_pack and isinstance(frontend_pack[key], str):
+            projected[key] = frontend_pack[key]
+            translated += 1
+        elif key in builtin:
+            projected[key] = builtin[key]
+            translated += 1
+        elif en_us_fallback and key in en_us_fallback and isinstance(en_us_fallback[key], str):
+            projected[key] = en_us_fallback[key]
+        else:
+            projected[key] = ref_val
+    return projected, len(reference_map), translated
+
+
+def patch_frame_shell_html(html_text: str, lang_code: str, hash8: str) -> str:
+    """幂等向 frame-shell.html 的 frame-shell-i18n 元标签注入语言与切片短哈希。"""
+    if not html_text or not lang_code or not hash8:
+        return html_text
+
+    def replace_shipped(match: re.Match[str]) -> str:
+        items = [p.strip() for p in match.group(3).split(",") if p.strip() and not _is_zh_locale_code(p.strip())]
+        items.append(lang_code)
+        return f"{match.group(1)}{match.group(2)}{','.join(items)}{match.group(2)}"
+
+    def replace_catalogs(match: re.Match[str]) -> str:
+        items = []
+        for raw in match.group(3).split(","):
+            part = raw.strip()
+            if not part:
+                continue
+            code = part.split(":", 1)[0]
+            if _is_zh_locale_code(code):
+                continue
+            items.append(part)
+        items.append(f"{lang_code}:{hash8}")
+        return f"{match.group(1)}{match.group(2)}{','.join(items)}{match.group(2)}"
+
+    def replace_meta(meta_match: re.Match[str]) -> str:
+        tag = meta_match.group(0)
+        tag = _FRAME_SHELL_SHIPPED_RE.sub(replace_shipped, tag, count=1)
+        tag = _FRAME_SHELL_CATALOGS_RE.sub(replace_catalogs, tag, count=1)
+        return tag
+
+    return _FRAME_SHELL_META_RE.sub(replace_meta, html_text, count=1)
+
+
+def update_frame_shell_manifest(
+    manifest_bytes: bytes, lang_code: str, html_bytes: bytes, slice_bytes: bytes
+) -> bytes:
+    """同步更新 shell-manifest.json 中 frame-shell.html 与切片条目的字节数及哈希。"""
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ValueError("shell-manifest.json 结构无效")
+    files = manifest["files"]
+    html_meta = files.get("frame-shell.html")
+    if not isinstance(html_meta, dict):
+        html_meta = {"contentType": "text/html; charset=utf-8"}
+        files["frame-shell.html"] = html_meta
+    html_meta["bytes"] = len(html_bytes)
+    html_meta["sha256"] = hashlib.sha256(html_bytes).hexdigest()
+
+    slice_key = f"i18n/frame-shell/{lang_code}.json"
+    files[slice_key] = {
+        "bytes": len(slice_bytes),
+        "contentType": "application/json; charset=utf-8",
+        "sha256": hashlib.sha256(slice_bytes).hexdigest(),
+    }
+    return json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def install_frame_shell_locale(app: Path, lang_code: str) -> bool:
+    """若前端包内存在框架壳层目录，则写入切片并注入 frame-shell.html 元标签。"""
+    frontend_root = app / FRONTEND_DIR_REL
+    html_path = frontend_root / "frame-shell.html"
+    fs_dir = frontend_root / "i18n" / "frame-shell"
+    if not html_path.is_file() or not fs_dir.is_dir():
+        return False
+
+    ref_name = pick_reference_frame_shell_name([p.name for p in fs_dir.iterdir() if p.is_file()])
+    if not ref_name:
+        return False
+
+    config = get_language_config(lang_code)
+    require_file(config["frontend_translation"])
+    ref_map = load_json(fs_dir / ref_name)
+    frontend_pack = load_json(config["frontend_translation"])
+    en_us_path = frontend_root / "i18n" / "en-US.json"
+    en_us_fallback = load_json(en_us_path) if en_us_path.is_file() else None
+
+    projected, total_keys, translated_keys = build_frame_shell_catalog(
+        ref_map, frontend_pack, lang_code, en_us_fallback
+    )
+    slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    hash8 = hashlib.sha256(slice_bytes).hexdigest()[:8]
+
+    target_slice = fs_dir / f"{lang_code}.json"
+    if not target_slice.is_file() or target_slice.read_bytes() != slice_bytes:
+        target_slice.write_bytes(slice_bytes)
+
+    orig_html = html_path.read_text(encoding="utf-8")
+    patched_html = patch_frame_shell_html(orig_html, lang_code, hash8)
+    if patched_html != orig_html:
+        html_path.write_bytes(patched_html.encode("utf-8"))
+
+    print(
+        f"Installed frontend frame-shell {lang_code} catalog "
+        f"({translated_keys}/{total_keys} translated, v={hash8})"
+    )
+    return True
+
+
+def _asar_node(header: dict[str, Any], relative: str) -> dict[str, Any] | None:
+    node: Any = header
+    for part in relative.split("/"):
+        files = node.get("files") if isinstance(node, dict) else None
+        if not isinstance(files, dict) or part not in files:
+            return None
+        node = files[part]
+    return node if isinstance(node, dict) else None
+
+
+def _validate_asar_header_paths(header: dict[str, Any]) -> int:
+    count = 0
+    stack: list[dict[str, Any]] = [header]
+    while stack:
+        node = stack.pop()
+        files = node.get("files") if isinstance(node, dict) else None
+        if not isinstance(files, dict):
+            continue
+        for name, child in files.items():
+            if not name or name in {".", ".."} or "/" in name or "\\" in name:
+                raise SystemExit(f"ASAR 包含不安全路径: {name}")
+            if not isinstance(child, dict):
+                continue
+            if "files" in child:
+                stack.append(child)
+            else:
+                count += 1
+    return count
+
+
+def _ensure_asar_dir(header: dict[str, Any], dir_path: str) -> dict[str, Any]:
+    cur = header
+    if not dir_path:
+        return cur
+    for part in dir_path.split("/"):
+        files = cur.setdefault("files", {})
+        cur = files.setdefault(part, {"files": {}})
+    return cur
+
+
+def patch_app_asar_frame_shell(app: Path, lang_code: str) -> bool:
+    """若 app.asar 内含本地框架壳层，则以无损单遍追加方式补入切片并同步清单与完整性哈希。"""
+    asar_path = app / APP_ASAR_REL
+    if not asar_path.is_file():
+        return False
+
+    data = asar_path.read_bytes()
+    header_size, _header_string, header = read_asar_header(data, asar_path)
+    orig_entry_count = _validate_asar_header_paths(header)
+
+    html_rel = "resources/frame/shell/frame-shell.html"
+    dir_rel = "resources/frame/shell/i18n/frame-shell"
+    manifest_rel = "resources/frame/shell/shell-manifest.json"
+
+    html_node = asar_entry(header, html_rel)
+    dir_node = _asar_node(header, dir_rel)
+    if html_node is None or dir_node is None or not isinstance(dir_node.get("files"), dict):
+        return False
+
+    dir_files: dict[str, Any] = dir_node["files"]
+    candidate_names = [
+        name
+        for name, child in dir_files.items()
+        if isinstance(child, dict) and "files" not in child and not child.get("unpacked") and "link" not in child
+    ]
+    ref_name = pick_reference_frame_shell_name(candidate_names)
+    if not ref_name:
+        return False
+
+    ref_bytes = read_asar_entry(data, header_size, header, f"{dir_rel}/{ref_name}")
+    orig_html_bytes = read_asar_entry(data, header_size, header, html_rel)
+    if ref_bytes is None or orig_html_bytes is None:
+        return False
+
+    config = get_language_config(lang_code)
+    require_file(config["frontend_translation"])
+    ref_map = json.loads(ref_bytes.decode("utf-8"))
+    frontend_pack = load_json(config["frontend_translation"])
+
+    en_us_raw = read_frontend_entry(app, "i18n/en-US.json")
+    en_us_fallback = json.loads(en_us_raw.decode("utf-8")) if en_us_raw is not None else None
+
+    projected, total_keys, translated_keys = build_frame_shell_catalog(
+        ref_map, frontend_pack, lang_code, en_us_fallback
+    )
+    slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    hash8 = hashlib.sha256(slice_bytes).hexdigest()[:8]
+
+    slice_rel = f"{dir_rel}/{lang_code}.json"
+    existing_slice = read_asar_entry(data, header_size, header, slice_rel)
+    is_new_slice = asar_entry(header, slice_rel) is None
+
+    patched_html_bytes = patch_frame_shell_html(orig_html_bytes.decode("utf-8"), lang_code, hash8).encode("utf-8")
+
+    upserts: list[tuple[str, bytes, bool]] = []
+    if existing_slice != slice_bytes:
+        upserts.append((slice_rel, slice_bytes, is_new_slice))
+    if patched_html_bytes != orig_html_bytes:
+        upserts.append((html_rel, patched_html_bytes, False))
+
+    manifest_raw = read_asar_entry(data, header_size, header, manifest_rel)
+    if manifest_raw is not None:
+        updated_manifest_bytes = update_frame_shell_manifest(
+            manifest_raw, lang_code, patched_html_bytes, slice_bytes
+        )
+        if updated_manifest_bytes != manifest_raw:
+            upserts.append((manifest_rel, updated_manifest_bytes, False))
+
+    if not upserts:
+        return False
+
+    old_data_start = 8 + header_size
+    old_payload = data[old_data_start:]
+    append_offset = len(old_payload)
+    added_count = 0
+    for rel, payload_bytes, is_new in upserts:
+        if is_new:
+            added_count += 1
+        parent_dir, _, file_name = rel.rpartition("/")
+        parent_node = _ensure_asar_dir(header, parent_dir)
+        files_dict = parent_node.setdefault("files", {})
+        node = files_dict.get(file_name)
+        if not isinstance(node, dict):
+            node = {}
+            files_dict[file_name] = node
+        node["size"] = len(payload_bytes)
+        node["offset"] = str(append_offset)
+        node["integrity"] = _asar_bytes_integrity(payload_bytes)
+        append_offset += len(payload_bytes)
+
+    header_string = json.dumps(header, separators=(",", ":"), ensure_ascii=False)
+    header_bytes = header_string.encode("utf-8")
+    header_payload_size = align4(4 + len(header_bytes))
+    new_header_size = 4 + header_payload_size
+    padding = b"\x00" * (header_payload_size - 4 - len(header_bytes))
+    new_blob = (
+        struct.pack("<II", 4, new_header_size)
+        + struct.pack("<II", header_payload_size, len(header_bytes))
+        + header_bytes
+        + padding
+        + old_payload
+        + b"".join(payload_bytes for _rel, payload_bytes, _is_new in upserts)
+    )
+
+    temporary = asar_path.with_name(asar_path.name + ".zh-cn-new")
+    try:
+        temporary.write_bytes(new_blob)
+        _vhs, _vhstr, verify_header = read_asar_header(new_blob, temporary)
+        verify_count = _validate_asar_header_paths(verify_header)
+        expected_count = orig_entry_count + added_count
+        if verify_count != expected_count:
+            raise SystemExit(f"app.asar 头部改写后条目数不一致: {expected_count} -> {verify_count}")
+        os.replace(temporary, asar_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+    if (app / "Contents/Info.plist").is_file():
+        update_electron_asar_integrity(app, "Resources/app.asar", asar_path)
+    print(
+        f"Patched app.asar frame-shell {lang_code} catalog "
+        f"({translated_keys}/{total_keys} translated, v={hash8})"
+    )
+    return True
 
 
 def app_bundle_identifier(app: Path) -> str | None:
@@ -1885,6 +2302,16 @@ def verify(app: Path, lang_code: str) -> None:
             )
         print(f"Verified frontend dynamic {lang_code} catalog exists")
 
+    if read_frontend_entry(app, "frame-shell.html") is not None and any(
+        read_frontend_entry(app, f"i18n/frame-shell/{loc}.json") is not None
+        for loc in ("en-US", "de-DE", "fr-FR", "ja-JP")
+    ):
+        if read_frontend_entry(app, f"i18n/frame-shell/{lang_code}.json") is None:
+            raise SystemExit(
+                f"Missing frame-shell i18n catalog: i18n/frame-shell/{lang_code}.json"
+            )
+        print(f"Verified frontend frame-shell {lang_code} catalog exists")
+
     verify_electron_asar_integrity(app)
 
     verify_result = run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], check=False)
@@ -2048,7 +2475,9 @@ def main() -> int:
         install_desktop_locale(patched_app, lang_code)
         install_statsig_locale(patched_app, lang_code)
         install_dynamic_locale(patched_app, lang_code)
+        install_frame_shell_locale(patched_app, lang_code)
         finalize_frontend_target(patched_app, frontend_target)
+        patch_app_asar_frame_shell(patched_app, lang_code)
     finally:
         cleanup_frontend_target(frontend_target)
     resign_app(patched_app)

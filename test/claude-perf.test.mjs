@@ -627,3 +627,445 @@ test("独立版权限快速预检遵守无补丁不提权、占用不误判与�
   assert.match(program, /return win32 == 5;/, "仅将 ERROR_ACCESS_DENIED(5) 判为无权限，排除 32/33 文件占用");
   assert.doesNotMatch(program, /public static class QEC/, "提权包装脚本不再重复编译 QEC，统一交由安装脚本单次编译");
 });
+
+test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React Compiler 形态与旧版内联形态、98 条三语词表与二次幂等", { skip: process.platform !== "win32" }, async () => {
+  // 1. 静态核查三语词表完整性、无「您」与补丁配置结构
+  const glosses = JSON.parse(await readFile(join(repoRoot, "resources", "slash-command-glosses.json"), "utf8"));
+  const patchProfile = JSON.parse(await readFile(join(repoRoot, "resources", "slash-command-menu-patch.json"), "utf8"));
+  const cnKeys = Object.keys(glosses["zh-CN"]).sort();
+  const twKeys = Object.keys(glosses["zh-TW"]).sort();
+  const hkKeys = Object.keys(glosses["zh-HK"]).sort();
+  assert.equal(cnKeys.length, 98, "斜杠命令三语词表应包含 98 条命令（49 原有 + 19 核心 + 30 CLI 扩展）");
+  assert.deepEqual(twKeys, cnKeys, "zh-TW 键集合必须与 zh-CN 完全一致");
+  assert.deepEqual(hkKeys, cnKeys, "zh-HK 键集合必须与 zh-CN 完全一致");
+  for (const lang of ["zh-CN", "zh-TW", "zh-HK"]) {
+    for (const [k, v] of Object.entries(glosses[lang])) {
+      assert.match(k, /^[a-z][a-z0-9-]*$/);
+      assert.ok(typeof v === "string" && v.trim().length > 0);
+      assert.equal(v.includes("您"), false, `${lang}.${k} 不得含敬称「您」`);
+    }
+  }
+  for (const requiredCmd of ["auto-mode-setup", "clear", "commit", "commit-push-pr", "create-pr", "focus", "goal", "insights", "logs", "output-style", "pr-comments", "recap", "release-notes", "reload-plugins", "reload-skills", "remote-control", "reset-limits", "send-to-project", "usage-credits", "branch", "doctor", "hooks", "ultraplan", "voice"]) {
+    assert.ok(glosses["zh-CN"][requiredCmd], `缺少新增命令 ${requiredCmd}`);
+  }
+  assert.ok(Array.isArray(patchProfile.fallback_anchors) && patchProfile.fallback_anchors.length >= 1, "必须提供向后兼容旧版的 fallback_anchors");
+  assert.match(patchProfile.replacement, /ms-2 text-secondary/, "新版主替换模板必须使用 ms-2 text-secondary");
+
+  const tempRoot = await mkdtemp(join(tmpdir(), "claude-slash-dual-"));
+  try {
+    // 2. 构造真实 18.57950.2.0 React Compiler 形态样本与旧版内联形态样本
+    const modernSlashJs =
+      'function renderModern(e){let{item:t,query:g}=$e(e),a=(t.type==="skill"?t.shownLabel:void 0)??t.label,' +
+      'o=x&&bq(a)?"ltr":void 0,c=t.type==="skill"&&t.onThisComputer&&"text-secondary",' +
+      'l=J1($,40,c)?K1($,40,c,Tc("min-w-0 truncate",c)):$[41],' +
+      'u=G1($,42,gl(vk,{text:a,query:g,highlightClassName:"font-semibold"})),' +
+      'd=G1($,43,gl("span",{dir:o,className:l,children:u})),f=t.disabled||void 0;' +
+      'return gl("div",{"aria-hidden":!0,className:Tc(t.type==="skill"&&t.wrapLabel?"whitespace-normal":"truncate"),children:d});}\n' +
+      'export { renderModern as SlashCommandMenuPopupBody };\n';
+
+    const legacySlashJs =
+      'function renderLegacy(t){const row={children:jsx(Highlight,{text:item.label,query:q,highlightClassName:"font-semibold"})};' +
+      'if(item.type==="skill")return row;return null;}\n' +
+      'export { renderLegacy as SlashCommandMenuPopupBody };\n';
+
+    const brokenNoSkillJs = modernSlashJs.replaceAll('t.type==="skill"', 't.type==="other"');
+
+    // 构造使用新版 React Compiler 形态的模拟 ion-dist.asar，验证 C# 零落盘引擎端到端命中 + 幂等 + 切换语言
+    const resDir = join(tempRoot, "resources");
+    await mkdir(resDir, { recursive: true });
+    const indexJsBuf = Buffer.from(
+      'const langs=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];\n',
+      "utf8"
+    );
+    const modernSlashBuf = Buffer.from(modernSlashJs, "utf8");
+    const enUsBuf = Buffer.from(JSON.stringify({ "+0zv6gS/c6": "Image" }), "utf8");
+    const ionHeader = {
+      files: {
+        assets: {
+          files: {
+            v1: {
+              files: {
+                "index-abc.js": { size: indexJsBuf.length, offset: "0", integrity: computeIntegrity(indexJsBuf) },
+                "ccc334009-DTwhJ_2b.js": { size: modernSlashBuf.length, offset: String(indexJsBuf.length), integrity: computeIntegrity(modernSlashBuf) },
+              },
+            },
+          },
+        },
+        i18n: {
+          files: {
+            "en-US.json": { size: enUsBuf.length, offset: String(indexJsBuf.length + modernSlashBuf.length), integrity: computeIntegrity(enUsBuf) },
+          },
+        },
+      },
+    };
+    const modernAsar = buildAsar(ionHeader, [indexJsBuf, modernSlashBuf, enUsBuf]);
+    await writeFile(join(resDir, "ion-dist.asar"), modernAsar.buffer);
+    await writeFile(join(tempRoot, "modern.js"), modernSlashJs, "utf8");
+    await writeFile(join(tempRoot, "legacy.js"), legacySlashJs, "utf8");
+    await writeFile(join(tempRoot, "noskill.js"), brokenNoSkillJs, "utf8");
+
+    const psCode = `
+      ${psLoadHelperSnippet([
+        "Initialize-ClaudeZhFastEngine",
+        "Write-InstallElapsed",
+        "Format-ByteSize",
+        "Require-File",
+        "Get-BackupRoot",
+        "New-BackupSet",
+        "Get-RelativeResourcePath",
+        "Backup-ModifiedFile",
+        "Get-LanguageResources",
+        "Get-FrontendBundleMode",
+        "Test-AsarFrontendArchive",
+        "Get-SlashCommandGlossConfig",
+        "Get-SlashAnchorSpecs",
+        "Get-SlashGlossReplacement",
+        "Convert-SlashCommandMenuText",
+        "Remove-GeneratedFrontendWorkspace",
+        "Initialize-FrontendPatchTarget",
+        "Invoke-ZeroDiskFrontendPatch",
+        "Read-AsarHeader",
+        "Read-AsarHeaderFromFile",
+        "Get-AsarEntryNode",
+        "Read-AsarEntryBytes",
+        "Align-4",
+        "Get-UInt32LE",
+        "Get-Int32LE",
+      ])}
+      [void](Initialize-ClaudeZhFastEngine)
+
+      $modernText = [IO.File]::ReadAllText('${join(tempRoot, "modern.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
+      $legacyText = [IO.File]::ReadAllText('${join(tempRoot, "legacy.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
+      $noSkillText = [IO.File]::ReadAllText('${join(tempRoot, "noskill.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
+
+      # 1. PS 回退模式测试：新版 React Compiler 首次命中 -> 二次幂等 -> 切换 zh-TW 热更新
+      $cfgCn = Get-SlashCommandGlossConfig 'zh-CN'
+      $cfgTw = Get-SlashCommandGlossConfig 'zh-TW'
+
+      $m1 = Convert-SlashCommandMenuText $modernText $cfgCn.Profile $cfgCn.Labels
+      if ($m1.Status -ne 'updated') { throw "PS 新版首次应返回 updated，实际: $($m1.Status)" }
+      if (-not $m1.Text.Contains('children:[u,t.type==="skill"&&t.anthropicDefined===!0&&__claudeZhSlashGloss(t.label)?gl("span",{className:"ms-2 text-secondary",children:__claudeZhSlashGloss(t.label)}):null]')) {
+        throw "PS 新版替换文本不符合预期: $($m1.Text)"
+      }
+      if (-not $m1.Text.Contains('"auto-mode-setup":"自动模式配置"') -or -not $m1.Text.Contains('"ultraplan":"深度计划"')) {
+        throw 'PS 新版未注入完整 98 条词表'
+      }
+
+      $m2 = Convert-SlashCommandMenuText $m1.Text $cfgCn.Profile $cfgCn.Labels
+      if ($m2.Status -ne 'already' -or $m2.Text -cne $m1.Text) { throw 'PS 新版二次幂等重跑失败' }
+
+      $m3 = Convert-SlashCommandMenuText $m1.Text $cfgTw.Profile $cfgTw.Labels
+      if ($m3.Status -ne 'updated' -or -not $m3.Text.Contains('"reload-plugins":"重新載入外掛程式"')) {
+        throw 'PS 新版切语热更新失败'
+      }
+
+      # 2. PS 回退模式测试：旧版内联夹具通过 fallback_anchors 命中与二次幂等
+      $l1 = Convert-SlashCommandMenuText $legacyText $cfgCn.Profile $cfgCn.Labels
+      if ($l1.Status -ne 'updated' -or -not $l1.Text.Contains('ms-2 text-muted-as-secondary')) {
+        throw 'PS 旧版回退锚点未生效'
+      }
+      $l2 = Convert-SlashCommandMenuText $l1.Text $cfgCn.Profile $cfgCn.Labels
+      if ($l2.Status -ne 'already' -or $l2.Text -cne $l1.Text) { throw 'PS 旧版二次幂等失败' }
+
+      # 3. 反向断言：缺失 skill 校验行必须被拒绝
+      $rejected = $false
+      try { [void](Convert-SlashCommandMenuText $noSkillText $cfgCn.Profile $cfgCn.Labels) }
+      catch { $rejected = $true }
+      if (-not $rejected) { throw '缺失 skill 行的异常文件未被拒绝' }
+
+      # 4. C# 零落盘引擎端到端：首次命中 -> 二次幂等 -> 切换 zh-TW
+      $resDir = '${resDir.replaceAll("'", "''")}'
+      $packCn = Get-LanguageResources 'zh-CN'
+      $packTw = Get-LanguageResources 'zh-TW'
+      $target = Initialize-FrontendPatchTarget $resDir
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+
+      $ionParsed1 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $slashOut1 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed1 'assets/v1/ccc334009-DTwhJ_2b.js'))
+      if (-not $slashOut1.Contains('ms-2 text-secondary') -or -not $slashOut1.Contains('children:[u,t.type==="skill"')) {
+        throw "C# 引擎新版斜杠菜单未正确注入: $slashOut1"
+      }
+      if (-not $slashOut1.Contains('"commit-push-pr":"提交并创建 PR"')) {
+        throw 'C# 引擎未写入新增斜杠词表'
+      }
+
+      # 二次幂等
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+      $ionParsed2 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $slashOut2 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed2 'assets/v1/ccc334009-DTwhJ_2b.js'))
+      if ($slashOut2 -cne $slashOut1) { throw 'C# 引擎新版斜杠菜单二次重跑发生内容漂移' }
+
+      # 切语 zh-TW 热更新
+      Invoke-ZeroDiskFrontendPatch $target $packTw 'zh-TW'
+      $ionParsed3 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $slashOut3 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed3 'assets/v1/ccc334009-DTwhJ_2b.js'))
+      if (-not $slashOut3.Contains('"commit-push-pr":"提交並建立 PR"')) { throw 'C# 引擎切语热更新失败' }
+
+      Write-Output 'SLASH_DUAL_ANCHOR_OK=1'
+    `;
+
+    const res = runPsScript(psCode);
+    assert.equal(res.status, 0, `双锚点斜杠单测失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /SLASH_DUAL_ANCHOR_OK=1/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("Frame Shell 双 ASAR（ion-dist + app.asar）与 Directory 模式独立切片生成、meta 注入、shell-manifest 哈希同步与幂等重跑", { skip: process.platform !== "win32" }, async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "claude-frameshell-"));
+  try {
+    const resDir = join(tempRoot, "app", "resources");
+    await mkdir(resDir, { recursive: true });
+
+    // 1. 构造含 frame-shell.html 与 i18n/frame-shell/de-DE.json 的模拟 ion-dist.asar
+    const ionIndexJsBuf = Buffer.from(
+      'const langs=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];\n',
+      "utf8"
+    );
+    const ionEnUsBuf = Buffer.from(JSON.stringify({
+      "+0zv6gS/c6": "Image",
+      "+4zh1/luZI": "Start new chat",
+      "untranslatedFrameKey": "English Fallback Value",
+    }), "utf8");
+    const ionDeSliceBuf = Buffer.from(JSON.stringify({
+      "+0zv6gS/c6": "Bild",
+      "+4zh1/luZI": "Neuen Chat starten",
+      "untranslatedFrameKey": "Deutscher Wert",
+    }), "utf8");
+    const ionDeHash8 = sha256Hex(ionDeSliceBuf).slice(0, 8);
+    const ionHtmlBuf = Buffer.from(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="frame-shell-i18n" data-shipped="en-US,de-DE,fr-FR" data-catalogs="de-DE:${ionDeHash8},fr-FR:8aa0d07c"><title>Artifact</title></head><body></body></html>`,
+      "utf8"
+    );
+
+    const ionChunks = [ionIndexJsBuf, ionEnUsBuf, ionDeSliceBuf, ionHtmlBuf];
+    let o = 0;
+    const oIdx = o; o += ionIndexJsBuf.length;
+    const oEn = o; o += ionEnUsBuf.length;
+    const oDe = o; o += ionDeSliceBuf.length;
+    const oHtml = o; o += ionHtmlBuf.length;
+
+    const ionHeader = {
+      files: {
+        assets: { files: { v1: { files: { "index-abc.js": { size: ionIndexJsBuf.length, offset: String(oIdx), integrity: computeIntegrity(ionIndexJsBuf) } } } } },
+        "frame-shell.html": { size: ionHtmlBuf.length, offset: String(oHtml), integrity: computeIntegrity(ionHtmlBuf) },
+        i18n: {
+          files: {
+            "en-US.json": { size: ionEnUsBuf.length, offset: String(oEn), integrity: computeIntegrity(ionEnUsBuf) },
+            "frame-shell": {
+              files: {
+                "de-DE.json": { size: ionDeSliceBuf.length, offset: String(oDe), integrity: computeIntegrity(ionDeSliceBuf) },
+              },
+            },
+          },
+        },
+      },
+    };
+    await writeFile(join(resDir, "ion-dist.asar"), buildAsar(ionHeader, ionChunks).buffer);
+
+    // 2. 构造含 resources/frame/shell/（含全部 6 个独有旧键与 shell-manifest.json）的模拟 app.asar
+    const appEnUsBuf = Buffer.from(JSON.stringify({ "File": "File", "Edit": "Edit" }), "utf8");
+    const appDeSliceBuf = Buffer.from(JSON.stringify({
+      "+0zv6gS/c6": "Bild",
+      "+AjSatu6Iu": "{count, plural, one {# Berechtigung erlauben} other {# Berechtigungen erlauben}}",
+      "5oH9ivHQMl": "Kann lesen und Änderungen vornehmen",
+      "LS8BpPL34g": "Details",
+      "ZtLZM0wAa4": "Kein passender Konnektor gefunden",
+      "phwbaFrIn9": "Kann nur lesen",
+      "piImN8Yj4m": "Diese Nutzung wird auf deine Nutzungslimits angerechnet.",
+      "untranslatedFrameKey": "Deutscher Wert",
+    }), "utf8");
+    const appDeHash8 = sha256Hex(appDeSliceBuf).slice(0, 8);
+    const appHtmlBuf = Buffer.from(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="frame-shell-i18n" data-shipped="en-US,de-DE" data-catalogs="de-DE:${appDeHash8}"><title>Artifact</title></head><body></body></html>`,
+      "utf8"
+    );
+    const appManifestBuf = Buffer.from(JSON.stringify({
+      v: 1,
+      flavour: "emulator",
+      assetBase: "/_shell/",
+      entries: { html: "frame-shell.html", shell: "frame-shell.js" },
+      files: {
+        "frame-shell.html": { bytes: appHtmlBuf.length, contentType: "text/html; charset=utf-8", sha256: sha256Hex(appHtmlBuf) },
+        "i18n/frame-shell/de-DE.json": { bytes: appDeSliceBuf.length, contentType: "application/json; charset=utf-8", sha256: sha256Hex(appDeSliceBuf) },
+      },
+    }), "utf8");
+
+    const appChunks = [appEnUsBuf, appDeSliceBuf, appHtmlBuf, appManifestBuf];
+    let ao = 0;
+    const aoEn = ao; ao += appEnUsBuf.length;
+    const aoDe = ao; ao += appDeSliceBuf.length;
+    const aoHtml = ao; ao += appHtmlBuf.length;
+    const aoMan = ao; ao += appManifestBuf.length;
+
+    const appHeader = {
+      files: {
+        resources: {
+          files: {
+            i18n: { files: { "en-US.json": { size: appEnUsBuf.length, offset: String(aoEn), integrity: computeIntegrity(appEnUsBuf) } } },
+            frame: {
+              files: {
+                shell: {
+                  files: {
+                    "frame-shell.html": { size: appHtmlBuf.length, offset: String(aoHtml), integrity: computeIntegrity(appHtmlBuf) },
+                    "shell-manifest.json": { size: appManifestBuf.length, offset: String(aoMan), integrity: computeIntegrity(appManifestBuf) },
+                    i18n: {
+                      files: {
+                        "frame-shell": {
+                          files: {
+                            "de-DE.json": { size: appDeSliceBuf.length, offset: String(aoDe), integrity: computeIntegrity(appDeSliceBuf) },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        "keep.node": { size: 42, unpacked: true },
+      },
+    };
+    await writeFile(join(resDir, "app.asar"), buildAsar(appHeader, appChunks).buffer);
+
+    // 3. 构造 Directory 模式测试目录（含 frame-shell 与不含 frame-shell 两种）
+    const dirRes = join(tempRoot, "dir-mode", "resources");
+    await mkdir(join(dirRes, "ion-dist", "i18n", "frame-shell"), { recursive: true });
+    await writeFile(join(dirRes, "ion-dist", "i18n", "en-US.json"), ionEnUsBuf);
+    await writeFile(join(dirRes, "ion-dist", "i18n", "frame-shell", "de-DE.json"), ionDeSliceBuf);
+    await writeFile(join(dirRes, "ion-dist", "frame-shell.html"), ionHtmlBuf);
+
+    const oldDirRes = join(tempRoot, "old-dir-mode", "resources");
+    await mkdir(join(oldDirRes, "ion-dist", "i18n"), { recursive: true });
+
+    const psCode = `
+      ${psLoadHelperSnippet([
+        "Initialize-ClaudeZhFastEngine",
+        "Write-InstallElapsed",
+        "Format-ByteSize",
+        "Require-File",
+        "Get-BackupRoot",
+        "New-BackupSet",
+        "Get-RelativeResourcePath",
+        "Backup-ModifiedFile",
+        "Get-LanguageResources",
+        "Get-FrontendBundleMode",
+        "Test-AsarFrontendArchive",
+        "Get-SlashCommandGlossConfig",
+        "Remove-GeneratedFrontendWorkspace",
+        "Initialize-FrontendPatchTarget",
+        "Invoke-ZeroDiskFrontendPatch",
+        "Install-FrameShellLocale",
+        "Patch-DesktopShellLocale",
+        "Read-AsarHeader",
+        "Read-AsarHeaderFromFile",
+        "Get-AsarEntryNode",
+        "Read-AsarEntryBytes",
+        "Align-4",
+        "Get-UInt32LE",
+        "Get-Int32LE",
+      ])}
+      [void](Initialize-ClaudeZhFastEngine)
+
+      $resDir = '${resDir.replaceAll("'", "''")}'
+      $packCn = Get-LanguageResources 'zh-CN'
+      $packTw = Get-LanguageResources 'zh-TW'
+
+      # 1. 首次零落盘修补 ion-dist.asar 与 app.asar
+      $target = Initialize-FrontendPatchTarget $resDir
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+      Patch-DesktopShellLocale $resDir 'zh-CN' -DeferIntegritySync -FrontendPackPath $packCn['Frontend']
+
+      # 校验 ion-dist.asar frame-shell 切片与 meta 注入
+      $ionP = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $ionSliceBytes = Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'i18n/frame-shell/zh-CN.json'
+      $ionSliceObj = [Text.Encoding]::UTF8.GetString($ionSliceBytes) | ConvertFrom-Json
+      if ($ionSliceObj.'+0zv6gS/c6' -ne '图片') { throw "ion-dist frame-shell 主词库投影失败: $($ionSliceObj.'+0zv6gS/c6')" }
+      if ($ionSliceObj.untranslatedFrameKey -ne 'English Fallback Value') { throw "ion-dist 未译键应回退英文而非德文: $($ionSliceObj.untranslatedFrameKey)" }
+      $ionHash8 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex($ionSliceBytes)
+      $ionHtmlAfter = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'frame-shell.html'))
+      if (-not $ionHtmlAfter.Contains('data-shipped="en-US,de-DE,fr-FR,zh-CN"')) { throw "ion-dist data-shipped 未正确注入: $ionHtmlAfter" }
+      if (-not $ionHtmlAfter.Contains("zh-CN:$ionHash8")) { throw "ion-dist data-catalogs 哈希不匹配: $ionHtmlAfter" }
+
+      # 校验 app.asar frame-shell 切片（含全部 6 个独有旧键）、HTML 注入、shell-manifest.json 字节与 SHA-256 严格一致
+      $appP = Read-AsarHeaderFromFile (Join-Path $resDir 'app.asar')
+      if (-not [bool]$appP['Header'].files.'keep.node'.unpacked) { throw 'app.asar unpacked 元数据丢失' }
+      $appSliceBytes = Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/shell/i18n/frame-shell/zh-CN.json'
+      $appHtmlBytes = Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/shell/frame-shell.html'
+      $appManBytes = Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/shell/shell-manifest.json'
+
+      $appSliceObj = [Text.Encoding]::UTF8.GetString($appSliceBytes) | ConvertFrom-Json
+      if ($appSliceObj.'+0zv6gS/c6' -ne '图片') { throw 'app.asar frame-shell 主词库投影失败' }
+      if ($appSliceObj.'LS8BpPL34g' -ne '详情' -or -not $appSliceObj.'+AjSatu6Iu'.Contains('允许 # 项权限')) {
+        throw 'app.asar 独有旧键三语回退表未生效'
+      }
+      foreach ($k6 in @('+AjSatu6Iu', '5oH9ivHQMl', 'LS8BpPL34g', 'ZtLZM0wAa4', 'phwbaFrIn9', 'piImN8Yj4m')) {
+        $v6 = [string]$appSliceObj.PSObject.Properties[$k6].Value
+        if ($v6 -notmatch '[\u4e00-\u9fff]') { throw "app.asar 独有旧键 $k6 未翻译为中文: $v6" }
+      }
+      if ($appSliceObj.untranslatedFrameKey -ne 'English Fallback Value') { throw "app.asar 未译键应回退英文而非德文: $($appSliceObj.untranslatedFrameKey)" }
+
+      $appHash8 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex($appSliceBytes)
+      $appHtmlAfter = [Text.Encoding]::UTF8.GetString($appHtmlBytes)
+      if (-not $appHtmlAfter.Contains('data-shipped="en-US,de-DE,zh-CN"') -or -not $appHtmlAfter.Contains("zh-CN:$appHash8")) {
+        throw "app.asar frame-shell.html 注入失败: $appHtmlAfter"
+      }
+
+      # 模拟 frameLocalWorker.js _t() 对 shell-manifest.json 做逐字节长度与 64 位 SHA-256 校验
+      $sha = [Security.Cryptography.SHA256]::Create()
+      $actualHtmlSha = [BitConverter]::ToString($sha.ComputeHash($appHtmlBytes)).Replace('-', '').ToLowerInvariant()
+      $actualSliceSha = [BitConverter]::ToString($sha.ComputeHash($appSliceBytes)).Replace('-', '').ToLowerInvariant()
+      $manObj = [Text.Encoding]::UTF8.GetString($appManBytes) | ConvertFrom-Json
+      $manHtml = $manObj.files.'frame-shell.html'
+      $manSlice = $manObj.files.'i18n/frame-shell/zh-CN.json'
+      if ([int64]$manHtml.bytes -ne $appHtmlBytes.Length -or $manHtml.sha256 -ne $actualHtmlSha) {
+        throw "shell-manifest.json frame-shell.html 校验失败"
+      }
+      if ([int64]$manSlice.bytes -ne $appSliceBytes.Length -or $manSlice.sha256 -ne $actualSliceSha -or $manSlice.contentType -ne 'application/json; charset=utf-8') {
+        throw "shell-manifest.json zh-CN 切片条目校验失败"
+      }
+
+      # 2. 二次幂等重跑验证：app.asar 零重写（NeedsWrite == false），ion-dist HTML 逐字节不变
+      $plan2 = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch((Join-Path $resDir 'app.asar'), (Join-Path $resDir 'zh-CN.json'), 'zh-CN', $packCn['Frontend'], $null)
+      if ($plan2.NeedsWrite) { throw 'app.asar 二次幂等重跑不应触发 NeedsWrite' }
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+      $ionP2 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $ionHtmlAfter2 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP2 'frame-shell.html'))
+      if ($ionHtmlAfter2 -cne $ionHtmlAfter) { throw 'ion-dist frame-shell.html 二次重跑发生漂移' }
+
+      # 3. 切换语言到 zh-TW 验证替换旧 zh-CN 且不重复追加
+      Invoke-ZeroDiskFrontendPatch $target $packTw 'zh-TW'
+      Patch-DesktopShellLocale $resDir 'zh-TW' -DeferIntegritySync -FrontendPackPath $packTw['Frontend']
+      $appPTw = Read-AsarHeaderFromFile (Join-Path $resDir 'app.asar')
+      $appTwSliceObj = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appPTw 'resources/frame/shell/i18n/frame-shell/zh-TW.json')) | ConvertFrom-Json
+      if ($appTwSliceObj.'LS8BpPL34g' -ne '詳細資料' -or -not $appTwSliceObj.'+AjSatu6Iu'.Contains('允許 # 項權限')) {
+        throw '切换 zh-TW 后独有旧键繁体台湾译文错误'
+      }
+      $appTwHtml = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appPTw 'resources/frame/shell/frame-shell.html'))
+      if ($appTwHtml.Contains('zh-CN') -or -not $appTwHtml.Contains('data-shipped="en-US,de-DE,zh-TW"')) {
+        throw "切换 zh-TW 后 frame-shell.html 残留旧语言码: $appTwHtml"
+      }
+
+      # 4. Directory 模式 Install-FrameShellLocale（存在时写入+备份，旧版无目录时静默返回 false）
+      $dirRes = '${dirRes.replaceAll("'", "''")}'
+      $dirOk = Install-FrameShellLocale $dirRes $packCn['Frontend'] 'zh-CN'
+      if (-not $dirOk) { throw 'Directory 模式 Install-FrameShellLocale 应返回 true' }
+      if (-not (Test-Path -LiteralPath (Join-Path $dirRes 'ion-dist\\i18n\\frame-shell\\zh-CN.json'))) { throw 'Directory 模式未写出切片' }
+      $dirHtml = [IO.File]::ReadAllText((Join-Path $dirRes 'ion-dist\\frame-shell.html'), [Text.Encoding]::UTF8)
+      if (-not $dirHtml.Contains('data-shipped="en-US,de-DE,fr-FR,zh-CN"')) { throw "Directory 模式 HTML 未注入: $dirHtml" }
+
+      $oldDirSkipped = Install-FrameShellLocale '${oldDirRes.replaceAll("'", "''")}' $packCn['Frontend'] 'zh-CN'
+      if ($oldDirSkipped) { throw '旧版无 frame-shell 目录时应静默跳过返回 false' }
+
+      Write-Output 'FRAME_SHELL_E2E_OK=1'
+    `;
+
+    const res = runPsScript(psCode);
+    assert.equal(res.status, 0, `Frame Shell 单测失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /FRAME_SHELL_E2E_OK=1/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

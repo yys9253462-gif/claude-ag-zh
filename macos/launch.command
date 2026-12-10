@@ -45,7 +45,7 @@ fi
 
 # 用户取消操作均在请求权限与关闭应用之前完成。
 CHOICE="$(/usr/bin/osascript <<'APPLESCRIPT'
-set selected to choose from list {"Antigravity · 简体中文（含蜂群与全部斜杠命令）", "Antigravity · 恢复官方原版（使用备份）", "Claude Desktop · 简体中文（zh-CN）", "Claude Desktop · 繁體中文（台灣 · zh-TW）", "Claude Desktop · 繁體中文（香港 · zh-HK）", "Claude Desktop · 恢复官方原版（使用备份）"} with title "Claude & Antigravity 中文助手 0.7.0" with prompt "请选择目标应用及操作，然后点击「下一步」。此时不会修改任何应用。" default items {"Antigravity · 简体中文（含蜂群与全部斜杠命令）"} OK button name "下一步" cancel button name "取消"
+set selected to choose from list {"Antigravity · 简体中文（含蜂群与全部斜杠命令）", "Antigravity · 恢复官方原版（使用备份）", "Claude Desktop · 简体中文（zh-CN）", "Claude Desktop · 繁體中文（台灣 · zh-TW）", "Claude Desktop · 繁體中文（香港 · zh-HK）", "Claude Desktop · 恢复官方原版（使用备份）"} with title "Claude & Antigravity 中文助手 0.8.0" with prompt "请选择目标应用及操作，然后点击「下一步」。此时不会修改任何应用。" default items {"Antigravity · 简体中文（含蜂群与全部斜杠命令）"} OK button name "下一步" cancel button name "取消"
 if selected is false then return "cancel"
 return item 1 of selected
 APPLESCRIPT

@@ -352,10 +352,6 @@
     "message:z?`歸檔 ${_.items.length} 個${1===_.items.length?b.noun:b.nouns}？你可以在「已封存」分頁中找到${1===_.items.length?\"它\":\"它們\"}。`"
   ],
   [
-    "message:F?`歸檔 ${j.items.length} ${1===j.items.length?b.noun:b.nouns}？你可以在「已封存」分頁中找到${1===j.items.length?\"它\":\"它們\"}。`",
-    "message:F?`歸檔 ${j.items.length} 個${1===j.items.length?b.noun:b.nouns}？你可以在「已封存」分頁中找到${1===j.items.length?\"它\":\"它們\"}。`"
-  ],
-  [
     "confirmText:F?\"Archive\":\"Delete\"",
     "confirmText:F?\"歸檔\":\"Delete\""
   ],
@@ -15678,5 +15674,1529 @@
   [
     "If unset, the app uses the organization of your Anthropic sign-in, where the connection has one. Otherwise, telemetry is tagged with a value the app derives from your connection settings. Where it cannot derive one, telemetry is tagged with a placeholder UUID shared with other unconfigured deployments. In the last two cases, local data is stored under the placeholder. **Changing this value orphans data** stored under the previous value (sessions, skills, plugins).",
     "未設定時，應用會使用你 Anthropic 登入所屬的組織（若該連線有組織）。否則，診斷資料會打上應用從你的連線設定推匯出的值。若無法推導，則打上與其他未配置部署共用的佔位 UUID。後兩種情況下，本地資料都儲存在佔位符下。**修改此值會使**先前值下儲存的資料（會話、技能、外掛）**成為孤立資料**。"
+  ],
+  [
+    "(This message had only images or files, which the link cannot carry.)",
+    "（此訊息僅包含圖片或檔案，分享鏈接無法攜帶這些內容。）"
+  ],
+  [
+    "A Google Desktop-app client ID and secret",
+    "Google 桌面應用客戶端 ID 與金鑰"
+  ],
+  [
+    "A marketplace with this name already exists. Remove the existing one first, or use a different source.",
+    "已存在同名外掛市場。請先移除現有市場，或改用其他來源。"
+  ],
+  [
+    "A new API organization cannot receive a moved credit.",
+    "新建的 API 組織無法接收轉移的額度。"
+  ],
+  [
+    "A recording is already staged. Send or remove it before starting another.",
+    "已有暫存的錄製內容。請先傳送或移除後再開始新的錄製。"
+  ],
+  [
+    "A recording is waiting in the chat or task it was recorded in. Send or remove it there before starting another.",
+    "該錄製內容仍在原對話或任務中等待傳送。請先在那裡傳送或移除後再開始新的錄製。"
+  ],
+  [
+    "A recording is waiting in the new chat or task composer. Send or remove it there before starting another.",
+    "新建對話或任務輸入框中有一段待傳送的錄製。請先在那裡傳送或移除後再開始新的錄製。"
+  ],
+  [
+    "A session host that serves logos holds the picture and gives it to Desktop",
+    "提供徽標的會話主機會儲存圖片並將其分發給桌面版"
+  ],
+  [
+    "A settings file overrides the remote control API host.",
+    "某個設定檔案覆蓋了遠端控制 API 主機地址。"
+  ],
+  [
+    "About usage type",
+    "關於用量型別"
+  ],
+  [
+    "Accept the invitation in your email to open the artifact.",
+    "請接受郵件中的邀請以開啟此 Artifact。"
+  ],
+  [
+    "Account not verified",
+    "賬號尚未驗證"
+  ],
+  [
+    "Add admin contact",
+    "新增管理員聯繫人"
+  ],
+  [
+    "Add at least one account to continue.",
+    "請至少新增一個賬號以繼續。"
+  ],
+  [
+    "Add at least one tenant ID for this billing ID, or clear the billing ID.",
+    "請為此結算 ID 至少新增一個租戶 ID，或清除此結算 ID。"
+  ],
+  [
+    "Add details",
+    "新增詳情"
+  ],
+  [
+    "Add existing",
+    "新增現有項"
+  ],
+  [
+    "Add files and more",
+    "新增檔案及更多內容"
+  ],
+  [
+    "Add owner email",
+    "新增所有者郵箱"
+  ],
+  [
+    "Additional terminal tabs require a newer Claude desktop app. Restart Claude to update.",
+    "額外的終端標籤頁需要更新版本的 Claude 桌面應用。請重啟 Claude 進行更新。"
+  ],
+  [
+    "Admin Console",
+    "管理控制檯"
+  ],
+  [
+    "Admin contact (optional)",
+    "管理員聯繫人（可選）"
+  ],
+  [
+    "All services",
+    "全部服務"
+  ],
+  [
+    "Always allow for this artifact",
+    "始終允許此 Artifact"
+  ],
+  [
+    "Anything else? (optional)",
+    "還有其他補充嗎？（可選）"
+  ],
+  [
+    "Applies until",
+    "有效期至"
+  ],
+  [
+    "Artifacts can't be created in this view.",
+    "無法在此視圖中建立 Artifact。"
+  ],
+  [
+    "Ask Claude to do this as you?",
+    "允許 Claude 以你的名義執行此操作？"
+  ],
+  [
+    "Azure subscription ID",
+    "Azure 訂閱 ID"
+  ],
+  [
+    "Azure subscriptions",
+    "Azure 訂閱"
+  ],
+  [
+    "Back to summary",
+    "返回摘要"
+  ],
+  [
+    "Billing ID",
+    "結算 ID"
+  ],
+  [
+    "Billing account ID",
+    "結算賬號 ID"
+  ],
+  [
+    "Billing accounts",
+    "結算賬號"
+  ],
+  [
+    "Billing details only",
+    "僅結算資訊"
+  ],
+  [
+    "Blocked by default",
+    "預設阻止"
+  ],
+  [
+    "Browser action",
+    "瀏覽器操作"
+  ],
+  [
+    "Build with Claude using the Claude API, billed directly by Anthropic.",
+    "使用 Claude API 構建應用，由 Anthropic 直接計費。"
+  ],
+  [
+    "Cache performance",
+    "快取效能"
+  ],
+  [
+    "Card authentication did not complete. You can try again.",
+    "銀行卡驗證未完成，請重試。"
+  ],
+  [
+    "Certify your platform IDs",
+    "確認你的平臺 ID"
+  ],
+  [
+    "Channel setting refused by the backend.",
+    "後端拒絕了此頻道設定。"
+  ],
+  [
+    "Check the bill-to details from your Order Form.",
+    "請核對訂單中的賬單抬頭資訊。"
+  ],
+  [
+    "Check the billing account ID.",
+    "請檢查結算賬號 ID。"
+  ],
+  [
+    "Check what you entered and send it again.",
+    "請檢查你輸入的內容後重新傳送。"
+  ],
+  [
+    "Check your billing details",
+    "核對你的結算資訊"
+  ],
+  [
+    "Check your connection, then reload.",
+    "請檢查網路連線，然後重新載入。"
+  ],
+  [
+    "Choose Application or Passthrough.",
+    "請選擇“應用（Application）”或“透傳（Passthrough）”。"
+  ],
+  [
+    "Choose the answer that best describes what happened.",
+    "請選擇最符合實際情況的選項。"
+  ],
+  [
+    "Choose where credits go",
+    "選擇額度歸屬"
+  ],
+  [
+    "Choose where these credits go.",
+    "選擇這些額度的歸屬。"
+  ],
+  [
+    "Choose where this credit goes.",
+    "選擇此項額度的歸屬。"
+  ],
+  [
+    "Choose which product this is about.",
+    "請選擇涉及的產品。"
+  ],
+  [
+    "Choose why the customer is eligible.",
+    "請選擇客戶符合資格的原因。"
+  ],
+  [
+    "Chooses the SSH engine on the person's computer, which Desktop picks by itself beside a session host",
+    "選擇使用者電腦上的 SSH 引擎；配合會話主機使用時由桌面版自動選擇"
+  ],
+  [
+    "Claude Desktop runs no helper script to sign in to a session host: set inferenceCredentialKind to external-idp or static",
+    "Claude Desktop 不執行用於登入會話主機的輔助指令碼：請將 inferenceCredentialKind 設為 external-idp 或 static"
+  ],
+  [
+    "Claude deployment name",
+    "Claude 部署名稱"
+  ],
+  [
+    "Claude for your team, billed directly by Anthropic.",
+    "面向團隊的 Claude，由 Anthropic 直接計費。"
+  ],
+  [
+    "Claude for your workforce, billed directly by Anthropic.",
+    "面向全員的 Claude，由 Anthropic 直接計費。"
+  ],
+  [
+    "Claude for your workforce, billed through AWS Marketplace.",
+    "面向全員的 Claude，通過 AWS Marketplace 計費。"
+  ],
+  [
+    "Claude is working on a message from this artifact, not from you.",
+    "Claude 正在處理來自此 Artifact（而非你本人）的訊息。"
+  ],
+  [
+    "Claude is working on a message from your chat.",
+    "Claude 正在處理來自你對話的訊息。"
+  ],
+  [
+    "Claude is working on a task you scheduled.",
+    "Claude 正在處理你設定的計劃任務。"
+  ],
+  [
+    "Claude is working on something you asked it to watch.",
+    "Claude 正在處理你讓它持續關注的事項。"
+  ],
+  [
+    "Claude is working on your message.",
+    "Claude 正在處理你的訊息。"
+  ],
+  [
+    "Claude models used through Amazon Bedrock in your AWS account.",
+    "在你的 AWS 賬號中通過 Amazon Bedrock 使用 Claude 模型。"
+  ],
+  [
+    "Claude models used through Vertex AI in your Google Cloud projects.",
+    "在你的 Google Cloud 項目中通過 Vertex AI 使用 Claude 模型。"
+  ],
+  [
+    "Claude needs: Microsoft OpenSSH 9.4 or newer (this is another program)",
+    "Claude 需要：Microsoft OpenSSH 9.4 或更高版本（當前檢測到的是其他程式）"
+  ],
+  [
+    "Claude needs: Microsoft OpenSSH 9.4 or newer (this one is older)",
+    "Claude 需要：Microsoft OpenSSH 9.4 或更高版本（當前版本過舊）"
+  ],
+  [
+    "Claude needs: Microsoft OpenSSH 9.4 or newer, or a current Git for Windows ssh.exe (this one did not take the arguments Claude sent)",
+    "Claude 需要：Microsoft OpenSSH 9.4 或更高版本，或最新版 Git for Windows 的 ssh.exe（當前程式不接受 Claude 傳入的參數）"
+  ],
+  [
+    "Claude needs: Microsoft OpenSSH 9.4 or newer, or sshTransport set to system-openssh for this SSH program",
+    "Claude 需要：Microsoft OpenSSH 9.4 或更高版本，或為此 SSH 程式將 sshTransport 設為 system-openssh"
+  ],
+  [
+    "Claude needs: OpenSSH 8.5 or newer (this one is older)",
+    "Claude 需要：OpenSSH 8.5 或更高版本（當前版本過舊）"
+  ],
+  [
+    "Claude needs: this SSH program installed under Program Files",
+    "Claude 需要：將此 SSH 程式安裝在 Program Files 目錄下"
+  ],
+  [
+    "Clear this billing ID, or answer Yes on this account.",
+    "請清除此結算 ID，或對此賬號選擇“是”。"
+  ],
+  [
+    "Clicking preview element",
+    "正在點擊預覽元素"
+  ],
+  [
+    "Complete the contact for this account.",
+    "請完善此賬號的聯繫資訊。"
+  ],
+  [
+    "Complete the highlighted items to continue",
+    "請先完成高亮標記的項目再繼續"
+  ],
+  [
+    "Complete the verification challenge to send your request.",
+    "請完成安全驗證以傳送請求。"
+  ],
+  [
+    "Complete this account's details.",
+    "請完善此賬號的詳細資訊。"
+  ],
+  [
+    "Confirm billing details and platform IDs for your agreement",
+    "確認協議對應的結算資訊與平臺 ID"
+  ],
+  [
+    "Confirm the platform IDs for your agreement",
+    "確認協議對應的平臺 ID"
+  ],
+  [
+    "Confirm this account",
+    "確認此賬號"
+  ],
+  [
+    "Confirm this organization",
+    "確認此組織"
+  ],
+  [
+    "Contact your account executive if any of this needs to change.",
+    "如果以上任何資訊需要變更，請聯繫你的客戶經理。"
+  ],
+  [
+    "Contract clause that requires this (optional)",
+    "要求此項的合同條款（可選）"
+  ],
+  [
+    "Copy what you wrote, then reload the page to finish verifying your account.",
+    "請先複製你填寫的內容，然後重新載入頁面以完成賬號驗證。"
+  ],
+  [
+    "Copy what you wrote, then sign out and back in and try again.",
+    "請先複製你填寫的內容，然後退出並重新登入後再試。"
+  ],
+  [
+    "Couldn't confirm that Claude Security is off.",
+    "無法確認 Claude Security 是否已關閉。"
+  ],
+  [
+    "Couldn't load the code that packages feedback. Reload the page and try again.",
+    "無法載入反饋打包元件，請重新整理頁面後重試。"
+  ],
+  [
+    "Couldn't move to project",
+    "無法移動到項目"
+  ],
+  [
+    "Couldn't send feedback. Check your connection and try again.",
+    "無法傳送反饋，請檢查網路連線後重試。"
+  ],
+  [
+    "Couldn't send feedback. Try again later.",
+    "無法傳送反饋，請稍後重試。"
+  ],
+  [
+    "Credits moved",
+    "已轉移額度"
+  ],
+  [
+    "Credits to move",
+    "待轉移額度"
+  ],
+  [
+    "Data from another artifact couldn't be read. This viewer may not have access to it, or it may be temporarily unavailable.",
+    "無法讀取另一個 Artifact 的資料。當前查看器可能沒有存取權限，或該資料暫時不可用。"
+  ],
+  [
+    "Delegate work across parallel agents",
+    "將工作分派給多個並行智能體"
+  ],
+  [
+    "Deleting removes these sessions' conversations and worktrees for good (a branch with commits that exist nowhere else is kept) and archives their side sessions. It can't be undone, so Claude asks in every permission mode.",
+    "刪除會永久移除這些會話的對話與工作樹（僅存在於此的提交所在分支會被保留），並歸檔其側邊會話。此操作無法撤銷，因此 Claude 在所有權限模式下都會先徵求你的同意。"
+  ],
+  [
+    "Desktop checks no file with it: attachments and shared folders go to the session host unchecked",
+    "桌面版不會用它檢查任何檔案：附件與共享資料夾將未經檢查直接傳送至會話主機"
+  ],
+  [
+    "Desktop draws the organization's announcement in its own window",
+    "桌面版會在自身視窗內顯示組織的公告橫幅"
+  ],
+  [
+    "Desktop extension directory",
+    "桌面擴展目錄"
+  ],
+  [
+    "Desktop fetches the model catalog from this URL only in versions too old to get it from their session host",
+    "僅在無法從會話主機獲取模型目錄的舊版本中，桌面版才會從此 URL 拉取模型目錄"
+  ],
+  [
+    "Desktop itself restarts into a version of the app that was installed on the person's computer",
+    "桌面版將自行重啟並切換至使用者電腦上已安裝的版本"
+  ],
+  [
+    "Desktop runs no helper program to sign in to a session host: use the credential kind external-idp or static",
+    "桌面版不執行用於登入會話主機的輔助程式：請將憑據型別設為 external-idp 或 static"
+  ],
+  [
+    "Discard recording",
+    "丟棄錄製"
+  ],
+  [
+    "Dismissing cannot be undone, and members cannot ask again for 30 days.",
+    "忽略後無法撤銷，且成員在 30 天內無法再次申請。"
+  ],
+  [
+    "Dismissing cannot be undone, but members can ask again.",
+    "忽略後無法撤銷，但成員仍可再次申請。"
+  ],
+  [
+    "Draft replies, summarize threads, & search your inbox",
+    "起草回覆、總結郵件往來並搜尋收件箱"
+  ],
+  [
+    "Enter PO number",
+    "輸入採購訂單號（PO）"
+  ],
+  [
+    "Enter a message for the reviewers.",
+    "請輸入給審核人員的說明。"
+  ],
+  [
+    "Enter a project number, or leave this empty.",
+    "請輸入項目編號，或留空。"
+  ],
+  [
+    "Enter a tax ID.",
+    "請輸入稅號。"
+  ],
+  [
+    "Enter one email address we can reply to.",
+    "請輸入一個可供回覆的郵箱地址。"
+  ],
+  [
+    "Enter the 12-digit AWS account ID.",
+    "請輸入 12 位 AWS 賬號 ID。"
+  ],
+  [
+    "Enter the project number.",
+    "請輸入項目編號。"
+  ],
+  [
+    "Enter the tenant ID and the subscription ID as they appear in the Azure portal.",
+    "請輸入 Azure 門戶中顯示的租戶 ID 和訂閱 ID。"
+  ],
+  [
+    "Enter the tenant ID as it appears in the Azure portal.",
+    "請輸入 Azure 門戶中顯示的租戶 ID。"
+  ],
+  [
+    "Enter your last name and email and check the box",
+    "請輸入你的姓氏和郵箱並勾選核取方塊"
+  ],
+  [
+    "Enter your organization ID.",
+    "請輸入你的組織 ID。"
+  ],
+  [
+    "Enter your tenant ID.",
+    "請輸入你的租戶 ID。"
+  ],
+  [
+    "Every other connector",
+    "其他所有連接器"
+  ],
+  [
+    "Exemption certificate",
+    "免稅證明"
+  ],
+  [
+    "Failed to create worktree on remote host",
+    "無法在遠端主機上建立工作樹"
+  ],
+  [
+    "Failed to decode file as UTF-8. The file may use a different text encoding.",
+    "無法按 UTF-8 解碼此檔案，該檔案可能使用了其他文字編碼。"
+  ],
+  [
+    "Failed to decode file as plain text",
+    "無法將該檔案解碼為純文字"
+  ],
+  [
+    "Failed to delete marketplace.",
+    "刪除外掛市場失敗。"
+  ],
+  [
+    "Failed to delete skill",
+    "刪除技能失敗"
+  ],
+  [
+    "Failed to duplicate skill",
+    "複製技能失敗"
+  ],
+  [
+    "Failed to fetch marketplace plugins.",
+    "獲取外掛市場中的外掛失敗。"
+  ],
+  [
+    "Failed to load debug information: ",
+    "載入除錯資訊失敗："
+  ],
+  [
+    "Failed to remove webhook.",
+    "移除 Webhook 失敗。"
+  ],
+  [
+    "Failed to rename skill",
+    "重新命名技能失敗"
+  ],
+  [
+    "Failed to save Slack channel plugins.",
+    "儲存 Slack 頻道外掛失敗。"
+  ],
+  [
+    "Failed to save Slack silo.",
+    "儲存 Slack 隔離空間失敗。"
+  ],
+  [
+    "Failed to save Teams channel plugins.",
+    "儲存 Teams 頻道外掛失敗。"
+  ],
+  [
+    "Failed to save channel setting.",
+    "儲存頻道設定失敗。"
+  ],
+  [
+    "Failed to save scope policy.",
+    "儲存範圍策略失敗。"
+  ],
+  [
+    "Failed to start memory edit",
+    "無法開始編輯記憶"
+  ],
+  [
+    "Failed to toggle skill",
+    "切換技能狀態失敗"
+  ],
+  [
+    "Failed to update Claude Security setting.",
+    "更新 Claude Security 設定失敗。"
+  ],
+  [
+    "Feedback is only available for internal users.",
+    "反饋功能僅限內部使用者使用。"
+  ],
+  [
+    "Feedback is unavailable for organizations with custom data retention.",
+    "配置了自定義資料保留策略的組織無法使用反饋功能。"
+  ],
+  [
+    "Feedback sent. Reference ID: ",
+    "反饋已傳送。參考編號："
+  ],
+  [
+    "Feedback submission is disabled by your organization's policy.",
+    "你所在組織的策略已禁用反饋提交功能。"
+  ],
+  [
+    "Fields from a configuration server can only be changed on that server, not on this device. On a Claude apps gateway, they are under a policy's desktop block in gateway.yaml. If gateway.yaml does not set a listed field, the gateway adds it itself, so check for a newer gateway version.",
+    "來自配置伺服器的欄位只能在該伺服器上修改，無法在本裝置更改。在 Claude 應用閘道器中，這些欄位位於 gateway.yaml 的策略 desktop 配置塊下。如果 gateway.yaml 未設定所列欄位，則是由閘道器自行附加的，請檢查是否有新版閘道器。"
+  ],
+  [
+    "Filename contains invalid whitespace characters",
+    "檔名包含無效的空白字元"
+  ],
+  [
+    "Filename has invalid trailing characters",
+    "檔名末尾包含無效字元"
+  ],
+  [
+    "Filling preview field",
+    "正在填寫預覽欄位"
+  ],
+  [
+    "Find and analyze files instantly",
+    "即時查詢並分析檔案"
+  ],
+  [
+    "Finish the country code, or select it from the list.",
+    "請補全國家/地區程式碼，或從列表中選擇。"
+  ],
+  [
+    "Finish the services marked to review, then continue",
+    "請先完成標有待審核的服務，然後再繼續"
+  ],
+  [
+    "Finish your comment first.",
+    "請先完成當前批註。"
+  ],
+  [
+    "From another organization within your parent organization",
+    "來自上級組織下的另一個組織"
+  ],
+  [
+    "Full text sent to Claude",
+    "傳送給 Claude 的完整文字"
+  ],
+  [
+    "Git can't run on that Mac because the Xcode license hasn't been accepted",
+    "Git 無法在該 Mac 上執行，因為尚未同意 Xcode 許可協議"
+  ],
+  [
+    "Git can't run on that machine",
+    "Git 無法在該計算機上執行"
+  ],
+  [
+    "GitHub App installation suspended. Unsuspend on GitHub to enable Claude Security.",
+    "GitHub App 安裝已被暫停。請在 GitHub 上恢復啟用，以開啟 Claude Security。"
+  ],
+  [
+    "GitHub account not connected. Connect your GitHub account to access private repositories.",
+    "尚未連線 GitHub 賬號。請先連線 GitHub 賬號以存取私有倉庫。"
+  ],
+  [
+    "Go to the next step",
+    "進入下一步"
+  ],
+  [
+    "Google Developer Preview, client ID, secret",
+    "Google 開發者預覽版、客戶端 ID 與金鑰"
+  ],
+  [
+    "Group override save refused a setting that it adds.",
+    "儲存分組覆蓋時拒絕了新增的某項設定。"
+  ],
+  [
+    "Group override save refused a stored setting this page cannot show.",
+    "儲存分組覆蓋時拒絕了此頁面無法顯示的已存設定。"
+  ],
+  [
+    "Group source",
+    "分組來源"
+  ],
+  [
+    "Has the app start only preinstalled programs on SSH hosts",
+    "使應用僅啟動 SSH 主機上預裝的程式"
+  ],
+  [
+    "Hide comment pins",
+    "隱藏批註標記"
+  ],
+  [
+    "Inspecting preview element",
+    "正在檢查預覽元素"
+  ],
+  [
+    "Invalid value.",
+    "無效的值。"
+  ],
+  [
+    "Is the bill-to entity tax-exempt?",
+    "賬單抬頭實體是否免稅？"
+  ],
+  [
+    "Keep this to 2,000 characters or fewer.",
+    "請將內容控制在 2,000 個字元以內。"
+  ],
+  [
+    "Launch opens AWS in a new tab. Create the stack, keep this page open, then come back and verify. The link lasts 15 minutes.",
+    "點擊“啟動”將在新標籤頁開啟 AWS。建立堆疊後保持此頁面開啟，再返回完成驗證。該鏈接有效期為 15 分鐘。"
+  ],
+  [
+    "Let this artifact send messages to Claude?",
+    "允許此 Artifact 向 Claude 傳送訊息？"
+  ],
+  [
+    "Let this artifact start voice calls and let Claude use its tools?",
+    "允許此 Artifact 發起語音通話並讓 Claude 使用其工具？"
+  ],
+  [
+    "Let this artifact start voice calls with Claude?",
+    "允許此 Artifact 與 Claude 發起語音通話？"
+  ],
+  [
+    "Let's move on to the next question.",
+    "我們繼續下一個問題。"
+  ],
+  [
+    "Limits the files that people may download from an SSH host",
+    "限制使用者可從 SSH 主機下載的檔案"
+  ],
+  [
+    "Lists the SSH hosts that people may use",
+    "列出允許使用者使用的 SSH 主機"
+  ],
+  [
+    "Make a Design artifact for ",
+    "建立一個設計稿 Artifact，用於 "
+  ],
+  [
+    "Make a Slides artifact about ",
+    "建立一個演示文稿 Artifact，主題為 "
+  ],
+  [
+    "Marketplace limit reached. Remove a marketplace before adding another.",
+    "外掛市場數量已達上限。請先移除一個市場再新增新的。"
+  ],
+  [
+    "Members on Custom",
+    "使用自定義配置的成員"
+  ],
+  [
+    "Move credits",
+    "轉移額度"
+  ],
+  [
+    "Must not carry a query string or fragment",
+    "不得包含查詢字串或錨點片段"
+  ],
+  [
+    "Names the ssh program on the person's computer, which Desktop finds by itself beside a session host",
+    "指定使用者電腦上的 ssh 程式；配合會話主機使用時由桌面版自動查詢"
+  ],
+  [
+    "Names where the programs for SSH hosts come from, which is always Anthropic's address beside a session host",
+    "指定 SSH 主機所需程式的來源地址；配合會話主機使用時始終為 Anthropic 官方地址"
+  ],
+  [
+    "New auto-connect",
+    "新增自動連線"
+  ],
+  [
+    "New changes waiting",
+    "有新更改等待應用"
+  ],
+  [
+    "New request",
+    "新建請求"
+  ],
+  [
+    "No extension runs in a released app's browser pane",
+    "正式版應用的瀏覽器面板中不執行任何擴展程式"
+  ],
+  [
+    "No marketplace manifest found at .claude-plugin/marketplace.json.",
+    "未在 .claude-plugin/marketplace.json 找到外掛市場清單。"
+  ],
+  [
+    "No narration was recorded.",
+    "未錄製旁白。"
+  ],
+  [
+    "No scheduled tasks found.",
+    "未找到計劃任務。"
+  ],
+  [
+    "No setup needed. Each user signs in to Linear",
+    "無需額外配置，每位使用者自行登入 Linear 即可"
+  ],
+  [
+    "No tax ID types are available for your billing country. To add one, contact your account team.",
+    "你所在的結算國家/地區暫無可用的稅號型別。如需新增，請聯繫你的客戶團隊。"
+  ],
+  [
+    "None to review",
+    "無需審核"
+  ],
+  [
+    "Nonessential network traffic is turned off on the computer running this session.",
+    "執行此會話的電腦已關閉非必要網路流量。"
+  ],
+  [
+    "Nothing to review here",
+    "此處無需審核"
+  ],
+  [
+    "Number field",
+    "數字輸入框"
+  ],
+  [
+    "Off until you add them",
+    "新增後才會啟用"
+  ],
+  [
+    "On new comments",
+    "有新批註時"
+  ],
+  [
+    "Open each service on your order",
+    "開啟你訂單中的每項服務"
+  ],
+  [
+    "Opt into the new Chat and Cowork unified view",
+    "啟用全新的對話與 Cowork 統一視圖"
+  ],
+  [
+    "Org members can also sign in themselves where the connector allows it.",
+    "在連接器允許的情況下，組織成員也可以自行登入。"
+  ],
+  [
+    "Org members can sign in themselves only once the connector allows it.",
+    "僅在連接器允許後，組織成員才可自行登入。"
+  ],
+  [
+    "Org members cannot sign in themselves.",
+    "組織成員無法自行登入。"
+  ],
+  [
+    "Page not found.",
+    "未找到頁面。"
+  ],
+  [
+    "Paste into this artifact?",
+    "要貼上到此 Artifact 嗎？"
+  ],
+  [
+    "Paste the text of the clause.",
+    "貼上條款正文。"
+  ],
+  [
+    "Pins always show in comment mode.",
+    "批註模式下會始終顯示標記點。"
+  ],
+  [
+    "Playback speed",
+    "播放速度"
+  ],
+  [
+    "Public link limit reached. Try again in 24 hours.",
+    "公開鏈接數量已達上限，請在 24 小時後重試。"
+  ],
+  [
+    "Raising a session's permission mode lets Claude do more there without asking you, so Claude asks in every permission mode and only approving here makes the change.",
+    "提高會話的權限模式會讓 Claude 無需詢問即可執行更多操作，因此 Claude 在所有權限模式下都會先詢問，只有在此批准後才會生效。"
+  ],
+  [
+    "Reading project info",
+    "正在讀取項目資訊"
+  ],
+  [
+    "Releases that read it act on it before each update check, the first of which precedes sign-in to the host",
+    "支援此項的版本會在每次更新檢查前生效，首次檢查發生在登入主機之前"
+  ],
+  [
+    "Reload to continue.",
+    "重新載入以繼續。"
+  ],
+  [
+    "Remote Control host no longer connected (environment_deleted)",
+    "遠端控制主機已斷開連線（environment_deleted）"
+  ],
+  [
+    "Remote Control host refused the session's folder",
+    "遠端控制主機拒絕存取此會話的資料夾"
+  ],
+  [
+    "Remote Control is off. Claude Code stopped, so Remote Control turned off with it.",
+    "遠端控制已關閉。由於 Claude Code 已停止，遠端控制也隨之關閉。"
+  ],
+  [
+    "Remote control on the computer running this session switched to another account.",
+    "執行此會話的電腦上的遠端控制已切換到其他賬號。"
+  ],
+  [
+    "Request Zero Data Retention (ZDR) for a Microsoft Foundry customer",
+    "為 Microsoft Foundry 客戶申請零資料保留（ZDR）"
+  ],
+  [
+    "Request not sent: the hCaptcha puzzle was closed.",
+    "請求未傳送：hCaptcha 驗證視窗已關閉。"
+  ],
+  [
+    "Revealing a file opens its whole folder in File Explorer, and a shortcut in that folder can make Windows connect to another computer, so Claude asks before each reveal.",
+    "顯示檔案會在檔案資源管理器中開啟其整個資料夾，而資料夾中的快捷方式可能使 Windows 連線到其他電腦，因此 Claude 每次顯示前都會先徵求你的同意。"
+  ],
+  [
+    "Review and submit when every service is done",
+    "所有服務核對完畢後檢查並提交"
+  ],
+  [
+    "Review your billing details and certify your platform IDs",
+    "核對結算資訊並確認你的平臺 ID"
+  ],
+  [
+    "Running preview script",
+    "正在執行預覽指令碼"
+  ],
+  [
+    "Say why you think this warning was a mistake.",
+    "請說明你認為此警告有誤的原因。"
+  ],
+  [
+    "Says what the app does on an SSH host without a working sandbox",
+    "指定應用在沒有可用沙箱的 SSH 主機上的行為方式"
+  ],
+  [
+    "Scheduled task model not in the Cowork model list, running on the cowork default",
+    "計劃任務所選模型不在 Cowork 模型列表中，將改用 Cowork 預設模型執行"
+  ],
+  [
+    "Scope policy write not yet accepted by the backend.",
+    "後端尚未支援寫入範圍策略。"
+  ],
+  [
+    "Scrolling preview",
+    "正在滾動預覽"
+  ],
+  [
+    "Searching project",
+    "正在搜尋項目"
+  ],
+  [
+    "Seats assigned",
+    "已分配席位"
+  ],
+  [
+    "Select a folder for this task",
+    "為此任務選擇資料夾"
+  ],
+  [
+    "Select a platform.",
+    "請選擇平臺。"
+  ],
+  [
+    "Select a product.",
+    "請選擇產品。"
+  ],
+  [
+    "Select type",
+    "選擇型別"
+  ],
+  [
+    "Selecting preview element",
+    "正在選擇預覽元素"
+  ],
+  [
+    "Sending request",
+    "正在傳送請求"
+  ],
+  [
+    "Sends Claude messages this artifact writes when you click or press a key in it.",
+    "在你點擊或按鍵時，向 Claude 傳送此 Artifact 生成的訊息。"
+  ],
+  [
+    "Services reviewed",
+    "已審核服務"
+  ],
+  [
+    "Set automatically",
+    "自動設定"
+  ],
+  [
+    "Set up, but not working. No scopes are selected for this role.",
+    "已配置但尚未生效：此角色未選擇任何權限範圍。"
+  ],
+  [
+    "Share screen",
+    "共享螢幕"
+  ],
+  [
+    "Sharing with Claude.",
+    "正在與 Claude 共享。"
+  ],
+  [
+    "Show 1 reply",
+    "顯示 1 條回覆"
+  ],
+  [
+    "Show comment pins",
+    "顯示批註標記"
+  ],
+  [
+    "Sign out and back in, then try again.",
+    "請退出並重新登入後再試。"
+  ],
+  [
+    "Start a voice call with Claude?",
+    "要與 Claude 開始語音通話嗎？"
+  ],
+  [
+    "Stopped sharing with Claude.",
+    "已停止與 Claude 共享。"
+  ],
+  [
+    "Taking preview screenshot",
+    "正在擷取預覽截圖"
+  ],
+  [
+    "Taking preview snapshot",
+    "正在拍攝預覽快照"
+  ],
+  [
+    "Tax ID number",
+    "稅號"
+  ],
+  [
+    "Tell us where to send invoices for your organizations.",
+    "請告訴我們應將你的組織發票傳送至何處。"
+  ],
+  [
+    "The approval prompt could not be shown because an app is open full screen, so the tool was not run.",
+    "由於當前有應用處於全屏狀態，無法顯示審批提示，因此未執行該工具。"
+  ],
+  [
+    "The desktop app could not complete this request",
+    "桌面應用無法完成此請求"
+  ],
+  [
+    "The desktop app hasn't confirmed yet which server provides this tool in this session, so this call isn't approved automatically.",
+    "桌面應用尚未確認此會話中由哪個伺服器提供該工具，因此不會自動批准此次呼叫。"
+  ],
+  [
+    "The new link is ready to launch.",
+    "新鏈接已準備就緒，可以啟動。"
+  ],
+  [
+    "The people who built or edit it control what it sends, and you can turn this off later in Permissions.",
+    "此 Artifact 的建立者或編輯者可控制其傳送內容，你之後可以隨時在“權限”中關閉。"
+  ],
+  [
+    "The server refused the request.",
+    "伺服器拒絕了該請求。"
+  ],
+  [
+    "The sessions, their conversations and their branches stay.",
+    "這些會話、它們的對話以及對應分支都會保留。"
+  ],
+  [
+    "The sign-in on the computer running this session is out of date. Sign in again there.",
+    "執行此會話的電腦上的登入狀態已過期，請在該電腦上重新登入。"
+  ],
+  [
+    "There are no accounts to certify or add yet. Contact your account executive to update this certification.",
+    "目前沒有待確認或可新增的賬號。請聯繫你的客戶經理更新此確認單。"
+  ],
+  [
+    "These are the IDs that draw down your commit and receive your pricing.",
+    "以下 ID 將抵扣你的承諾消費額度並享受對應協議定價。"
+  ],
+  [
+    "This ID is already listed on another row.",
+    "此 ID 已在另一行中列出。"
+  ],
+  [
+    "This Teams workspace will be upgraded to Claude for Enterprise when your agreement is processed.",
+    "你的協議處理完成後，此 Teams 工作區將升級為 Claude Enterprise。"
+  ],
+  [
+    "This artifact gets what you last copied.",
+    "此 Artifact 將獲取你最近一次複製的內容。"
+  ],
+  [
+    "This artifact has changed.",
+    "此 Artifact 已發生更改。"
+  ],
+  [
+    "This artifact's data moved before the save had its answer, so check whether it is saved.",
+    "在儲存返回結果前此 Artifact 的資料發生了遷移，請檢查內容是否已儲存。"
+  ],
+  [
+    "This browser switched to another account",
+    "此瀏覽器已切換至其他賬號"
+  ],
+  [
+    "This discount applies until",
+    "此折扣有效期至"
+  ],
+  [
+    "This may be for a message from this artifact, not from you.",
+    "這可能是針對此 Artifact（而非你本人）發出的訊息。"
+  ],
+  [
+    "This message was sent to a different session.",
+    "此訊息傳送到了另一個會話。"
+  ],
+  [
+    "This person becomes the primary owner and gets the setup email when the organization is created.",
+    "此人將成為主所有者，並在組織建立後收到初始化郵件。"
+  ],
+  [
+    "This request can be allowed only where you can see what it would send. Open the chat to respond.",
+    "只有在能夠查看即將傳送內容的位置才能允許此請求。請開啟對話進行回覆。"
+  ],
+  [
+    "This session cannot be forked, because your organization runs Code sessions off this computer or did so for this conversation.",
+    "無法分叉此會話，因為你的組織在非本機環境執行 Code 會話，或此對話原本在那裡執行。"
+  ],
+  [
+    "This session cannot be shared: other people's words.",
+    "無法共享此會話：包含他人的發言內容。"
+  ],
+  [
+    "This session cannot be shared: pages from a browser.",
+    "無法共享此會話：包含來自瀏覽器的網頁內容。"
+  ],
+  [
+    "This session cannot be shared: repository access uncheckable.",
+    "無法共享此會話：無法校驗程式碼倉庫存取權限。"
+  ],
+  [
+    "This session's Claude Code process started without auto mode support for app actions, so Claude asks here.",
+    "此會話的 Claude Code 程序啟動時未啟用應用操作的自動模式支援，因此 Claude 在此先徵求你的同意。"
+  ],
+  [
+    "This session's Claude Code process wasn't started with bypass permissions mode available, so the app still asks here.",
+    "此會話的 Claude Code 程序啟動時未開放跳過權限模式，因此應用在此仍會徵求你的同意。"
+  ],
+  [
+    "This task would be able to do more without asking you than this session can, so Claude asks in every permission mode before writing the task's instructions.",
+    "該任務無需詢問即可執行比當前會話更多的操作，因此在寫入任務說明前，Claude 在所有權限模式下都會先徵求你的同意。"
+  ],
+  [
+    "This tool is not available on this device right now.",
+    "此工具當前在此裝置上不可用。"
+  ],
+  [
+    "This verification has expired. Start it again.",
+    "此驗證已過期，請重新開始。"
+  ],
+  [
+    "This view's access to the document store was withdrawn.",
+    "此視圖對文檔儲存的存取權限已被撤回。"
+  ],
+  [
+    "Times Desktop's own restart into a version of the app that was installed on the person's computer",
+    "控制桌面版重啟切換至使用者電腦上已安裝版本的時機"
+  ],
+  [
+    "Times Desktop's own restart to install a downloaded update of the app on the person's computer",
+    "控制桌面版重啟以安裝已下載更新的時機"
+  ],
+  [
+    "To add a Claude Enterprise organization, contact your account executive.",
+    "如需新增 Claude Enterprise 組織，請聯繫你的客戶經理。"
+  ],
+  [
+    "To keep a person's sessions on a session host, leave both retention periods unset for that person",
+    "如需在會話主機上留存某位使用者的會話，請將該使用者的兩項保留期限均保持未設定狀態"
+  ],
+  [
+    "Toggle coordinator mode",
+    "切換協調器模式"
+  ],
+  [
+    "Too many requests from your network. Try again in a few minutes.",
+    "來自你網路的請求過於頻繁，請幾分鐘後再試。"
+  ],
+  [
+    "Too many requests. Try again in a few minutes.",
+    "請求過於頻繁，請幾分鐘後再試。"
+  ],
+  [
+    "Total monthly limit increase",
+    "月度限額總增幅"
+  ],
+  [
+    "Trim end",
+    "裁剪終點"
+  ],
+  [
+    "Trim start",
+    "裁剪起點"
+  ],
+  [
+    "Trimmed out",
+    "已裁除"
+  ],
+  [
+    "Turn off coordinator mode",
+    "關閉協調器模式"
+  ],
+  [
+    "Typing in preview",
+    "正在預覽中輸入"
+  ],
+  [
+    "Up to 4 addresses. Invoice and payment reminders will go to both your billing contact and additional emails provided.",
+    "最多可填 4 個郵箱地址。發票與付款提醒將同時傳送給你的結算聯繫人及所填補充郵箱。"
+  ],
+  [
+    "Upgrade to Claude Enterprise",
+    "升級到 Claude Enterprise"
+  ],
+  [
+    "Uploaded by your organization",
+    "由你的組織上傳"
+  ],
+  [
+    "Usage type",
+    "用量型別"
+  ],
+  [
+    "Uses default PO",
+    "使用預設採購訂單號"
+  ],
+  [
+    "Viewing console logs",
+    "正在查看控制檯日誌"
+  ],
+  [
+    "Viewing network activity",
+    "正在查看網路活動"
+  ],
+  [
+    "Viewing preview logs",
+    "正在查看預覽日誌"
+  ],
+  [
+    "What do you use Claude for, and who are your end users?",
+    "你使用 Claude 的用途是什麼，終端使用者是誰？"
+  ],
+  [
+    "What the customer uses Claude for.",
+    "客戶使用 Claude 的用途。"
+  ],
+  [
+    "Where the session host answers the update checks it offers only the versions its administrator lists",
+    "當由會話主機響應更新檢查時，僅提供其管理員列出的版本"
+  ],
+  [
+    "Where the session host answers the update checks, the host picks the build, whatever the channel",
+    "當由會話主機響應更新檢查時，無論渠道設定如何，均由主機決定構建版本"
+  ],
+  [
+    "Why are you declining? (required)",
+    "請說明拒絕原因（必填）"
+  ],
+  [
+    "Why do you think this warning was a mistake?",
+    "你為什麼認為此警告有誤？"
+  ],
+  [
+    "Why is the customer eligible?",
+    "客戶為何符合資格？"
+  ],
+  [
+    "Windows blocked the shell (usually PowerShell). On a work or school computer, ask your IT team to allow it.",
+    "Windows 阻止了終端 Shell（通常為 PowerShell）。如果在工作或學校電腦上使用，請聯繫 IT 團隊放行。"
+  ],
+  [
+    "With a session host, Desktop ignores this and uses the system proxy, unless only a configuration server names the host",
+    "使用會話主機時，桌面版會忽略此項並改用系統代理，除非僅由配置伺服器指定該主機"
+  ],
+  [
+    "Would join as a guest",
+    "將作為訪客加入"
+  ],
+  [
+    "You can decline the request instead.",
+    "你也可以改為拒絕此請求。"
+  ],
+  [
+    "You don't have permission to move this session to that project",
+    "你沒有權限將此會話移動到該項目"
+  ],
+  [
+    "You need admin access to the account. You create one IAM role, which proves you administer it.",
+    "你需要該賬號的管理員權限，並建立一個 IAM 角色以證明你擁有管理權。"
+  ],
+  [
+    "Your active organization changed. You can try the upgrade again.",
+    "你當前啟用的組織已變更，可以重新嘗試升級。"
+  ],
+  [
+    "Your agreement includes a passthrough discount, but no account here is Passthrough. Confirm or add at least one to continue.",
+    "你的協議包含透傳折扣，但此處尚無“透傳”型別賬號。請確認或新增至少一個賬號後再繼續。"
+  ],
+  [
+    "Your organization no longer allows this SSH host. Claude stopped what was running there and closed the connection.",
+    "你的組織不再允許此 SSH 主機。Claude 已停止該主機上正在執行的任務並關閉了連線。"
+  ],
+  [
+    "Your organization no longer allows this SSH host. Claude tried to stop what was running there, but it may still be running.",
+    "你的組織不再允許此 SSH 主機。Claude 已嘗試停止該主機上的任務，但它可能仍在執行。"
+  ],
+  [
+    "Your organization now runs Code sessions off this computer, and this conversation did not start there, so it cannot continue. Start a new session.",
+    "你的組織現已在非本機環境執行 Code 會話，而此對話並非在那裡發起，因此無法繼續。請新建會話。"
+  ],
+  [
+    "Your organization now runs Code sessions off this computer. Restart the app, then try again.",
+    "你的組織現已在非本機環境執行 Code 會話。請重啟應用後再試。"
+  ],
+  [
+    "Your organization ran this conversation off this computer, so it cannot continue on this computer. Start a new session.",
+    "你的組織是在非本機環境執行此對話的，因此無法在這臺電腦上繼續。請新建會話。"
+  ],
+  [
+    "Your organization runs Code sessions off this computer, so a session cannot have a worktree of its own. Turn off the worktree option where the session or scheduled task is set up, then start a new session.",
+    "你的組織在非本機環境執行 Code 會話，因此會話無法擁有獨立工作樹。請在會話或計劃任務設定中關閉工作樹選項，然後新建會話。"
+  ],
+  [
+    "Your organization runs Code sessions off this computer, so a session cannot start in a linked worktree, a submodule, or another folder that keeps its Git directory elsewhere. Start a new session in the main checkout.",
+    "你的組織在非本機環境執行 Code 會話，因此無法在關聯工作樹、子模組或 Git 目錄位於別處的資料夾中啟動會話。請在主檢出目錄中新建會話。"
+  ],
+  [
+    "Your organization runs Code sessions off this computer, so this kind of session cannot start here.",
+    "你的組織在非本機環境執行 Code 會話，因此無法在此啟動此類會話。"
+  ],
+  [
+    "Your request is for comment access.",
+    "你申請的是批註權限。"
+  ],
+  [
+    "Your request is for edit access.",
+    "你申請的是編輯權限。"
+  ],
+  [
+    "Your request is for view access.",
+    "你申請的是查看權限。"
+  ],
+  [
+    "\"Anthropic\\u2019s Commercial Terms\"",
+    "\"Anthropic 商業條款\""
+  ],
+  [
+    "\"Anthropic\\u2019s Privacy Policy\"",
+    "\"Anthropic 隱私政策\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t load the settings your organization requires, so automatic restarts are paused for this session. You can check your network connection or contact your admin, then send a message to try again.\"",
+    "\"Claude Code 無法載入你所在組織要求的設定，因此已暫停此會話的自動重啟。請檢查網路連線或聯繫管理員，然後傳送訊息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t start under your organization\\u2019s managed settings, so automatic restarts are paused for this session. Once the managed settings are fixed, send a message to try again.\"",
+    "\"Claude Code 無法在你所在組織的託管設定下啟動，因此已暫停此會話的自動重啟。託管設定修復後，請傳送訊息重試。\""
+  ],
+  [
+    "\"Claude Code needs a sandbox that isn\\u2019t available on this system, so automatic restarts are paused for this session. Review your sandbox settings or contact your admin, then send a message to try again.\"",
+    "\"Claude Code 需要此係統暫不可用的沙箱環境，因此已暫停此會話的自動重啟。請檢查沙箱設定或聯繫管理員，然後傳送訊息重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t confirm the remote control sign-in on the computer running this session just now.\"",
+    "\"暫時無法確認執行此會話的電腦上的遠端控制登入狀態。\""
+  ],
+  [
+    "\"Couldn\\u2019t load all of the history. Try again.\"",
+    "\"無法載入全部歷史記錄，請重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t reach the session inbox.\"",
+    "\"無法連線到會話收件箱。\""
+  ],
+  [
+    "\"Couldn\\u2019t start the recording.\"",
+    "\"無法開始錄製。\""
+  ],
+  [
+    "\"Couldn\\u2019t start the shell. If trying again doesn\\u2019t help, restart Claude.\"",
+    "\"無法啟動終端 Shell。如果重試無效，請重啟 Claude。\""
+  ],
+  [
+    "\"Couldn\\u2019t start the shell. It was interrupted while starting.\"",
+    "\"無法啟動終端 Shell：啟動過程中被中斷。\""
+  ],
+  [
+    "\"Couldn\\u2019t start the shell. This session is still loading or was deleted.\"",
+    "\"無法啟動終端 Shell：此會話仍在載入或已被刪除。\""
+  ],
+  [
+    "\"Couldn\\u2019t start the shell. Unarchive this session to use the terminal.\"",
+    "\"無法啟動終端 Shell：請先取消歸檔此會話再使用終端。\""
+  ],
+  [
+    "\"Customer\\u2019s Azure tenant ID\"",
+    "\"客戶 Azure 租戶 ID\""
+  ],
+  [
+    "\"Customer\\u2019s legal company name\"",
+    "\"客戶法定公司名稱\""
+  ],
+  [
+    "\"Edits change only what\\u2019s sent. Your screen recording isn\\u2019t sent until you press send.\"",
+    "\"編輯僅影響即將傳送的內容。在你點擊傳送前，螢幕錄製不會被髮送。\""
+  ],
+  [
+    "\"For when something that it watches changes. This artifact can then use the tool without asking, also while you\\u2019re away.\"",
+    "\"當其監控的內容發生變化時生效。即使你不在場，此 Artifact 也可以不經詢問直接使用該工具。\""
+  ],
+  [
+    "\"I\\u2019m allowed to make this request on the customer\\u2019s behalf.\"",
+    "\"我已獲授權代表客戶提交此申請。\""
+  ],
+  [
+    "\"Invitation sent. They\\u2019ll need to accept it.\"",
+    "\"邀請已傳送，對方需要接受邀請。\""
+  ],
+  [
+    "\"Let this artifact read Claude\\u2019s reply?\"",
+    "\"允許此 Artifact 讀取 Claude 的回覆？\""
+  ],
+  [
+    "\"Not supported for GitHub-triggered scheduled tasks \\u2014 each webhook event spawns its own session.\"",
+    "\"GitHub 觸發的計劃任務不支援此項——每次 Webhook 事件都會建立獨立會話。\""
+  ],
+  [
+    "\"Reject\\u2026\"",
+    "\"拒絕…\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Claude Code stopped before Remote Control connected. Send a message to start it again, and Remote Control retries.\"",
+    "\"遠端控制無法連線。Claude Code 在連線建立前已停止。傳送訊息重新啟動後，遠端控制將自動重試。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Claude Code stopped before Remote Control connected. Send a message to start it again, then turn on Remote Control.\"",
+    "\"遠端控制無法連線。Claude Code 在連線建立前已停止。請傳送訊息重新啟動，然後再開啟遠端控制。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Remote Control needs a Claude subscription. Sign in with an account that has one, then turn on Remote Control.\"",
+    "\"遠端控制無法連線。遠端控制需要 Claude 訂閱。請使用具備訂閱的賬號登入，然後再開啟遠端控制。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Sign in again, then turn on Remote Control.\"",
+    "\"遠端控制無法連線。請重新登入後再開啟遠端控制。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Sign in again. Remote Control retries with your next message.\"",
+    "\"遠端控制無法連線。請重新登入，傳送下一條訊息時遠端控制將自動重試。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Something on your network blocked Remote Control. Check your VPN or proxy, then try again.\"",
+    "\"遠端控制無法連線。你的網路環境可能攔截了連線，請檢查 VPN 或代理後重試。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Try again in a moment.\"",
+    "\"遠端控制無法連線，請稍後重試。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Update Claude Code in the distribution, then start a new session there and turn on Remote Control.\"",
+    "\"遠端控制無法連線。請先更新該發行版中的 Claude Code，隨後在其中新建會話並開啟遠端控制。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Update Claude Code on the remote host, then start a new session there and turn on Remote Control.\"",
+    "\"遠端控制無法連線。請先更新遠端主機上的 Claude Code，隨後在那裡新建會話並開啟遠端控制。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Update Claude, then try again.\"",
+    "\"遠端控制無法連線。請更新 Claude 後重試。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t connect. Your organization has turned off Remote Control. Ask an admin to turn it on.\"",
+    "\"遠端控制無法連線。你的組織已關閉遠端控制，請聯繫管理員開啟。\""
+  ],
+  [
+    "\"Remote Control couldn\\u2019t turn off. Try again in a moment.\"",
+    "\"無法關閉遠端控制，請稍後重試。\""
+  ],
+  [
+    "\"Remote control isn\\u2019t connected.\"",
+    "\"遠端控制未連線。\""
+  ],
+  [
+    "\"The computer running this session isn\\u2019t signed in for remote control.\"",
+    "\"執行此會話的電腦尚未登入遠端控制。\""
+  ],
+  [
+    "\"The computer running this session isn\\u2019t verified.\"",
+    "\"執行此會話的電腦尚未通過驗證。\""
+  ],
+  [
+    "\"The recording wasn\\u2019t sent. It\\u2019s still in the composer. Try again.\"",
+    "\"錄製內容未能傳送，仍保留在輸入框中，請重試。\""
+  ],
+  [
+    "\"The session inbox isn\\u2019t available for this organization.\"",
+    "\"此組織無法使用會話收件箱。\""
+  ],
+  [
+    "\"The session owner\\u2019s message\"",
+    "\"會話所有者的訊息\""
+  ],
+  [
+    "\"This artifact couldn\\u2019t load. Reload the page. If that doesn\\u2019t help, log out and sign in again.\"",
+    "\"無法載入此 Artifact，請重新整理頁面；如果仍無效，請退出並重新登入。\""
+  ],
+  [
+    "\"This artifact isn\\u2019t available.\"",
+    "\"此 Artifact 不可用。\""
+  ],
+  [
+    "\"This artifact opens only in a browser. It\\u2019s shared with you through a folder. Open its link in a browser and sign in with the account you use here.\"",
+    "\"此 Artifact 僅支援在瀏覽器中開啟，它通過資料夾與你共享。請在瀏覽器中開啟其鏈接，並使用當前賬號登入。\""
+  ],
+  [
+    "\"This artifact sets Claude\\u2019s instructions for the call, can show Claude pictures, and gets the transcript. The call\\u2019s text and pictures are also kept. Calls count toward your usage limits.\"",
+    "\"此 Artifact 可為通話設定 Claude 的指令、向 Claude 展示圖片並獲取通話文字記錄。通話文字與圖片也會被保留，通話會計入你的使用限額。\""
+  ],
+  [
+    "\"This message isn\\u2019t in the session inbox. Messages are kept for 7 days.\"",
+    "\"此訊息不在會話收件箱中。訊息僅保留 7 天。\""
+  ],
+  [
+    "\"This session is shared \\u2014 unshare it before moving it to a project\"",
+    "\"此會話處於共享狀態——請先取消共享再移動到項目\""
+  ],
+  [
+    "\"What Claude does here while you\\u2019re away. Only you can see this list.\"",
+    "\"你離開期間 Claude 在此處執行的操作。僅你可見此列表。\""
+  ],
+  [
+    "\"You\\u2019ll get an email invitation if your request is approved.\"",
+    "\"如果申請獲批，你將收到電子郵件邀請。\""
+  ],
+  [
+    "\"Your Box app\\u2019s client ID and secret\"",
+    "\"你的 Box 應用客戶端 ID 與金鑰\""
+  ],
+  [
+    "\"Your feedback helps us improve our products. Please don\\u2019t include personal or sensitive information.\"",
+    "\"你的反饋有助於我們改進產品。請勿包含個人或敏感資訊。\""
+  ],
+  [
+    "\"Your message wasn\\u2019t sent. The recording can\\u2019t go where it\\u2019s now headed. Remove it to send your message without it.\"",
+    "\"訊息未能傳送：當前目標位置不支援攜帶此錄製內容。移除錄製後即可傳送你的訊息。\""
+  ],
+  [
+    "\"Your organization\\u2019s launcher started a different version of Claude Code than this app requires, so automatic restarts are paused for this session. Contact your IT team, then send a message to try again.\"",
+    "\"你所在組織的啟動器啟動的 Claude Code 版本與本應用要求不符，因此已暫停此會話的自動重啟。請聯繫 IT 團隊，然後傳送訊息重試。\""
   ]
 ]
