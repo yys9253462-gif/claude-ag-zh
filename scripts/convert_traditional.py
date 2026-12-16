@@ -501,10 +501,24 @@ def fill_hardcoded(cn: list, tr: list, conv, label: str):
     return out, written
 
 
+def load_optional(name: str):
+    path = RES / name
+    if not path.is_file():
+        return None, None
+    raw = path.read_text(encoding="utf-8")
+    return json.loads(raw), raw
+
+
+def write_lf(path: Path, text: str) -> None:
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
 def main():
     cn_fe, _ = load("frontend-zh-CN.json")
     cn_hc, _ = load("frontend-hardcoded-zh-CN.json")
     cn_dt, _ = load("desktop-zh-CN.json")
+    cn_dyn, _ = load_optional("dynamic-zh-CN.json")
+    cn_ft, _ = load_optional("frame-types-zh-CN.json")
 
     targets = {}
     for tag in ("zh-TW", "zh-HK"):
@@ -513,7 +527,15 @@ def main():
         dt, _ = load(f"desktop-{tag}.json")
         assert dump(fe) == fe_raw, f"{tag} frontend 词库格式与预期不符（避免整文件重排）"
         assert dump(hc) == hc_raw, f"{tag} hardcoded 词库格式与预期不符"
-        targets[tag] = {"fe": fe, "hc": hc, "dt": dt}
+        dyn, _ = load_optional(f"dynamic-{tag}.json")
+        ft, _ = load_optional(f"frame-types-{tag}.json")
+        targets[tag] = {
+            "fe": fe,
+            "hc": hc,
+            "dt": dt,
+            "dyn": dyn if isinstance(dyn, dict) else {},
+            "ft": ft if isinstance(ft, dict) else {},
+        }
 
     print("== 学习术语风格（从现有平行译文 + 贪心一致性过滤）==")
     converters, banned_map = {}, {}
@@ -543,14 +565,29 @@ def main():
         total_bad += validate_written(w1, f"frontend-{tag}", banned)
         total_bad += validate_written(w2, f"frontend-hardcoded-{tag}", banned)
         total_bad += validate_written(w3, f"desktop-{tag}", banned)
+
+        dyn_out = None
+        if isinstance(cn_dyn, dict):
+            dyn_out, w_dyn = fill_dict(cn_dyn, t["dyn"], conv, f"dynamic-{tag}", keep_tr_order=False)
+            total_bad += validate_written(w_dyn, f"dynamic-{tag}", banned)
+
+        ft_out = None
+        if isinstance(cn_ft, dict):
+            ft_out, w_ft = fill_dict(cn_ft, t["ft"], conv, f"frame-types-{tag}", keep_tr_order=False)
+            total_bad += validate_written(w_ft, f"frame-types-{tag}", banned)
+
         # 抽样预览
         samples = [k for k, v in fe_out.items() if has_cjk(v) and (k not in t["fe"] or not has_cjk(t["fe"][k]))][:5]
         print(f"  抽样[{tag}]:")
         for k in samples:
             print(f"    {cn_fe.get(k, '')!r} -> {fe_out[k]!r}")
-        (RES / f"frontend-{tag}.json").write_text(dump(fe_out), encoding="utf-8")
-        (RES / f"frontend-hardcoded-{tag}.json").write_text(dump(hc_out), encoding="utf-8")
-        (RES / f"desktop-{tag}.json").write_text(dump(dt_out), encoding="utf-8")
+        write_lf(RES / f"frontend-{tag}.json", dump(fe_out))
+        write_lf(RES / f"frontend-hardcoded-{tag}.json", dump(hc_out))
+        write_lf(RES / f"desktop-{tag}.json", dump(dt_out))
+        if dyn_out is not None:
+            write_lf(RES / f"dynamic-{tag}.json", dump(dyn_out))
+        if ft_out is not None:
+            write_lf(RES / f"frame-types-{tag}.json", dump(ft_out))
 
     if total_bad:
         sys.exit(f"校验未通过（{total_bad} 条），已中止——文件已写出，请回滚后检查")

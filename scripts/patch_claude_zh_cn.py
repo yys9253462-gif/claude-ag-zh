@@ -156,6 +156,7 @@ def get_language_config(lang_code: str) -> dict[str, Any]:
         "desktop_translation": RESOURCES / f"desktop-{lang_code}.json",
         "localizable_strings": RESOURCES / f"Localizable-{lang_code}.strings" if (RESOURCES / f"Localizable-{lang_code}.strings").exists() else RESOURCES / "Localizable.strings",
         "statsig_translation": RESOURCES / f"statsig-{lang_code}.json",
+        "frame_types_translation": RESOURCES / f"frame-types-{lang_code}.json",
         "label": {
             "zh-CN": "简体中文",
             "zh-TW": "繁體中文（台灣）",
@@ -296,6 +297,136 @@ def patch_language_whitelist(app: Path, lang_code: str) -> Path:
     return patched_files[0]
 
 
+_INDEX_I18N_CATALOGS_META_RE = re.compile(
+    r"""<meta\b[^>]*\bname\s*=\s*(["'])i18n-catalogs\1[^>]*>""",
+    re.IGNORECASE,
+)
+_INDEX_I18N_CATALOGS_ATTR_RE = re.compile(
+    r"""(\bdata-i18n-catalogs\s*=\s*)(["'])([^"']*)\2""",
+    re.IGNORECASE,
+)
+_STATIC_LOCALE_CORE_TABLE_RE = re.compile(
+    r'("id-ID":\{name:"Indonesian \(Indonesia\)",localName:"Indonesia \(Indonesia\)"\})'
+    r'(?:,"zh-(?:CN|TW|HK)":\{name:"[^"]*",localName:"[^"]*"\})*(\})'
+)
+_STATIC_LOCALE_EXTENDED_TABLE_RE = re.compile(
+    r'("zh-Hant":\{name:"Chinese \(Traditional\)",localName:"(?:\\u4E2D\\u6587\\uFF08\\u7E41\\u9AD4\\uFF09|中文（繁體）)"\})'
+    r'(?:,"zh-(?:CN|TW|HK)":\{name:"[^"]*",localName:"[^"]*"\})*(\})'
+)
+_STATIC_LOCALE_ZH_ENTRIES = (
+    ',"zh-CN":{name:"Chinese (Simplified)",localName:"简体中文"}'
+    ',"zh-TW":{name:"Chinese (Traditional, Taiwan)",localName:"繁體中文（台灣）"}'
+    ',"zh-HK":{name:"Chinese (Traditional, Hong Kong)",localName:"繁體中文（香港）"}'
+)
+
+
+def patch_index_html_i18n_text(
+    html_text: str,
+    lang_code: str,
+    base_hash12: str | None = None,
+    dynamic_hash12: str | None = None,
+) -> tuple[str, int, bool]:
+    """幂等修补 ion-dist/index.html 中的语言白名单数组与 <meta name="i18n-catalogs"> 短哈希索引。"""
+    if not html_text or not lang_code:
+        return html_text, 0, False
+    cur = html_text
+    wl_changed = 0
+    replacement = f'{BASE_LANGUAGE_LIST},"{lang_code}"]'
+    if FRONTEND_PROBE_NEEDLE in cur and LANG_LIST_RE.search(cur):
+        def _rep_wl(m: re.Match[str]) -> str:
+            nonlocal wl_changed
+            if m.group(0) != replacement:
+                wl_changed += 1
+            return replacement
+        cur = LANG_LIST_RE.sub(_rep_wl, cur)
+
+    catalogs_changed = False
+    if base_hash12 and _INDEX_I18N_CATALOGS_META_RE.search(cur):
+        entry_token = f"{lang_code}:{base_hash12}.{dynamic_hash12}" if dynamic_hash12 else f"{lang_code}:{base_hash12}"
+        before = cur
+
+        def _rep_attr(m: re.Match[str]) -> str:
+            items = []
+            for raw in m.group(3).split(","):
+                part = raw.strip()
+                if not part:
+                    continue
+                code = part.split(":", 1)[0]
+                if code.lower() in {"zh-cn", "zh-tw", "zh-hk"}:
+                    continue
+                items.append(part)
+            items.append(entry_token)
+            return f"{m.group(1)}{m.group(2)}{','.join(items)}{m.group(2)}"
+
+        cur = _INDEX_I18N_CATALOGS_META_RE.sub(
+            lambda mm: _INDEX_I18N_CATALOGS_ATTR_RE.sub(_rep_attr, mm.group(0), count=1),
+            cur,
+            count=1,
+        )
+        catalogs_changed = cur != before
+    return cur, wl_changed, catalogs_changed
+
+
+def patch_index_html_i18n(app: Path, lang_code: str) -> bool:
+    """修补 ion-dist/index.html 的语言白名单数组与 i18n-catalogs 12+12 位短哈希索引。"""
+    frontend_root = app / FRONTEND_DIR_REL
+    index_html = frontend_root / "index.html"
+    if not index_html.is_file():
+        return False
+    base_file = frontend_root / "i18n" / f"{lang_code}.json"
+    dyn_file = frontend_root / "i18n" / "dynamic" / f"{lang_code}.json"
+    base_hash12 = hashlib.sha256(base_file.read_bytes()).hexdigest()[:12] if base_file.is_file() else None
+    dyn_hash12 = hashlib.sha256(dyn_file.read_bytes()).hexdigest()[:12] if dyn_file.is_file() else None
+    orig = index_html.read_text(encoding="utf-8")
+    patched, wl_changed, cat_changed = patch_index_html_i18n_text(orig, lang_code, base_hash12, dyn_hash12)
+    if patched != orig:
+        index_html.write_bytes(patched.encode("utf-8"))
+        print(f"Patched index.html i18n (whitelist={wl_changed}, catalogs={cat_changed})")
+        return True
+    return False
+
+
+def patch_ion_standalone_html_titles(app: Path, lang_code: str) -> int:
+    """幂等汉化 ion-dist 独立壳层页纯静态标题（frame-connect.html / frame-manage.html）。"""
+    frontend_root = app / FRONTEND_DIR_REL
+    rules = {
+        "frame-connect.html": (
+            r"<title>(?:Connect|连接|連線|連接)</title>",
+            {"zh-CN": "连接", "zh-TW": "連線", "zh-HK": "連接"}.get(lang_code, "连接"),
+        ),
+        "frame-manage.html": (
+            r"<title>(?:Share|共享|共用|分享)</title>",
+            {"zh-CN": "共享", "zh-TW": "共用", "zh-HK": "分享"}.get(lang_code, "共享"),
+        ),
+    }
+    changed = 0
+    for name, (pat, title) in rules.items():
+        path = frontend_root / name
+        if not path.is_file():
+            continue
+        orig = path.read_text(encoding="utf-8")
+        updated = re.sub(pat, f"<title>{title}</title>", orig)
+        if updated != orig:
+            path.write_bytes(updated.encode("utf-8"))
+            changed += 1
+    return changed
+
+
+def patch_static_locale_tables_text(text: str) -> tuple[str, bool, bool]:
+    """幂等向 19.x 静态语言显示名表（cv 核心表与 Yr 扩展表）注入中文三语名称。"""
+    if not text:
+        return text, False, False
+    cur = text
+    matched = False
+    if "Indonesian (Indonesia)" in cur and _STATIC_LOCALE_CORE_TABLE_RE.search(cur):
+        matched = True
+        cur = _STATIC_LOCALE_CORE_TABLE_RE.sub(lambda m: m.group(1) + _STATIC_LOCALE_ZH_ENTRIES + m.group(2), cur)
+    if "Chinese (Traditional)" in cur and _STATIC_LOCALE_EXTENDED_TABLE_RE.search(cur):
+        matched = True
+        cur = _STATIC_LOCALE_EXTENDED_TABLE_RE.sub(lambda m: m.group(1) + _STATIC_LOCALE_ZH_ENTRIES + m.group(2), cur)
+    return cur, matched, (cur != text)
+
+
 def patch_language_display_names(app: Path) -> None:
     assets_dir = find_frontend_assets_dir(app)
     if assets_dir is None:
@@ -315,6 +446,19 @@ def patch_language_display_names(app: Path) -> None:
             continue
         path.write_text(text + patch, encoding="utf-8")
         print(f"Patched language display names: {path.name}")
+
+    # 19.x 静态语言名表（cv 11 语核心表与 Yr 45 语扩展表）同步注入中文三语名称
+    for path in sorted(assets_dir.glob("*.js")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "Indonesian (Indonesia)" not in text and "Chinese (Traditional)" not in text:
+            continue
+        updated, matched, changed = patch_static_locale_tables_text(text)
+        if matched and changed:
+            path.write_text(updated, encoding="utf-8")
+            print(f"Patched static language display name table: {path.name}")
 
 
 def load_frontend_hardcoded_replacements(lang_code: str) -> list[tuple[str, str]]:
@@ -1173,10 +1317,20 @@ def install_dynamic_locale(app: Path, lang_code: str) -> None:
         # Claude < 2.9939.2 没有 dynamic 目录，无需处理。
         return
     # 2.9939.2 起 dynamic catalog 与主语言包一起强制加载（fetch 非 2xx 直接抛错），
-    # 缺失会让整个 zh 语言包加载失败并回退英文。有随包中文 dynamic 词表时优先使用，
-    # 否则按官方 en-US 原文兜底，保证加载不失败。
+    # 缺失会让整个 zh 语言包加载失败并回退英文。以官方 en-US.json 为底表合并
+    # 随包中文 dynamic 词表，确保 19.x 新增键永不缺失且已有译文立即生效。
     localized = RESOURCES / f"dynamic-{lang_code}.json"
-    shutil.copy2(localized if localized.exists() else source, dynamic_dir / f"{lang_code}.json")
+    target = dynamic_dir / f"{lang_code}.json"
+    if localized.exists():
+        en_map = load_json(source)
+        loc_map = load_json(localized)
+        if isinstance(en_map, dict) and isinstance(loc_map, dict):
+            merged = {k: (loc_map[k] if isinstance(loc_map.get(k), str) else v) for k, v in en_map.items()}
+            target.write_bytes(json.dumps(merged, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        else:
+            shutil.copy2(localized, target)
+    else:
+        shutil.copy2(source, target)
     print(f"Installed frontend dynamic {lang_code} resource")
 
 
@@ -1188,6 +1342,21 @@ FRAME_SHELL_FALLBACK_TRANSLATIONS: dict[str, dict[str, str]] = {
         "ZtLZM0wAa4": "未找到匹配的连接器",
         "phwbaFrIn9": "仅可读取",
         "piImN8Yj4m": "此用量会计入你的使用限额。",
+        "ESGGdCzpFr": "包含之后受邀的访客。",
+        "JALmXV2vGl": "永不",
+        "bZKPsC9hoa": "{days, plural, other {# 天后}}",
+        "pP3ugdc+X2": "公开链接与访客访问截止时间",
+        "+hOLZCqT55": "分享链接后，{org} 中的任何人均可查看。",
+        "1xXIL6XxmF": "要将此内容发送给某人吗？",
+        "26QxW0kwPn": "你已无法访问此 Artifact",
+        "6IWAN1NiDl": "公开链接仅限查看。如需指定谁可以查看或编辑，请邀请成员。",
+        "8VDvfhe4uS": "公开链接仅可查看。邀请他人即可让他们评论和编辑。",
+        "L5wDQQpNfI": "它位于你已不再属于的账户中。如果你迁移了该账户的数据，请在你的 Artifacts 中查找副本。",
+        "Zpn8L4Eljb": "与文件不同，链接始终显示最新版本。",
+        "fPFHtQlLed": "{value}，{label}",
+        "gWxw4ecF4q": "共享链接将允许 {org} 中的任何人查看和评论。",
+        "jaOytQhtBm": "未列出",
+        "pmWhLc4F+o": "涵盖它之后发送的任何数据，即使此 Artifact 已更新。可在此 Artifact 的“权限”中撤销。",
     },
     "zh-TW": {
         "+AjSatu6Iu": "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}",
@@ -1196,6 +1365,21 @@ FRAME_SHELL_FALLBACK_TRANSLATIONS: dict[str, dict[str, str]] = {
         "ZtLZM0wAa4": "找不到相符的連接器",
         "phwbaFrIn9": "僅供讀取",
         "piImN8Yj4m": "此用量將計入你的使用量上限。",
+        "ESGGdCzpFr": "包含之後受邀的訪客。",
+        "JALmXV2vGl": "永不",
+        "bZKPsC9hoa": "{days, plural, other {# 天後}}",
+        "pP3ugdc+X2": "公開連結與訪客存取截止時間",
+        "+hOLZCqT55": "分享鏈接後，{org} 中的任何人均可查看。",
+        "1xXIL6XxmF": "要將此內容傳送給某人嗎？",
+        "26QxW0kwPn": "你已無法存取此 Artifact",
+        "6IWAN1NiDl": "公開鏈接僅限查看。如需指定誰可以查看或編輯，請邀請成員。",
+        "8VDvfhe4uS": "公開鏈接僅可查看。邀請他人即可讓他們評論和編輯。",
+        "L5wDQQpNfI": "它位於你已不再屬於的賬戶中。如果你遷移了該賬戶的資料，請在你的 Artifacts 中查詢副本。",
+        "Zpn8L4Eljb": "與檔案不同，鏈接始終顯示最新版本。",
+        "fPFHtQlLed": "{value}，{label}",
+        "gWxw4ecF4q": "共享鏈接將允許 {org} 中的任何人查看和評論。",
+        "jaOytQhtBm": "未列出",
+        "pmWhLc4F+o": "涵蓋它之後傳送的任何資料，即使此 Artifact 已更新。可在此 Artifact 的“權限”中撤銷。",
     },
     "zh-HK": {
         "+AjSatu6Iu": "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}",
@@ -1204,6 +1388,21 @@ FRAME_SHELL_FALLBACK_TRANSLATIONS: dict[str, dict[str, str]] = {
         "ZtLZM0wAa4": "找不到相符的連接器",
         "phwbaFrIn9": "只可讀取",
         "piImN8Yj4m": "此用量會計入你的使用量上限。",
+        "ESGGdCzpFr": "包含之後受邀的訪客。",
+        "JALmXV2vGl": "永不",
+        "bZKPsC9hoa": "{days, plural, other {# 天後}}",
+        "pP3ugdc+X2": "公開連結與訪客存取截止時間",
+        "+hOLZCqT55": "分享鏈接後，{org} 中的任何人均可查看。",
+        "1xXIL6XxmF": "要將此內容發送給某人嗎？",
+        "26QxW0kwPn": "你已無法存取此 Artifact",
+        "6IWAN1NiDl": "公開鏈接僅限查看。如需指定誰可以查看或編輯，請邀請成員。",
+        "8VDvfhe4uS": "公開鏈接僅可查看。邀請他人即可讓他們評論和編輯。",
+        "L5wDQQpNfI": "它位於你已不再屬於的賬户中。如果你遷移了該賬户的數據，請在你的 Artifacts 中查找副本。",
+        "Zpn8L4Eljb": "與檔案不同，鏈接始終顯示最新版本。",
+        "fPFHtQlLed": "{value}，{label}",
+        "gWxw4ecF4q": "共享鏈接將允許 {org} 中的任何人查看和評論。",
+        "jaOytQhtBm": "未列出",
+        "pmWhLc4F+o": "涵蓋它之後發送的任何數據，即使此 Artifact 已更新。可在此 Artifact 的“權限”中撤銷。",
     },
 }
 
@@ -1242,8 +1441,10 @@ def build_frame_shell_catalog(
     frontend_pack: dict[str, Any],
     lang_code: str,
     en_us_fallback: dict[str, Any] | None = None,
+    *,
+    reference_is_english: bool = False,
 ) -> tuple[dict[str, Any], int, int]:
-    """按参考切片键集合，从主词库投影生成框架壳层切片，确保零缺键。"""
+    """按参考切片键集合，从主词库投影生成框架壳层切片，并彻底禁止把德语等非英文参考值写进中文切片。"""
     builtin = FRAME_SHELL_FALLBACK_TRANSLATIONS.get(lang_code, FRAME_SHELL_FALLBACK_TRANSLATIONS["zh-CN"])
     projected: dict[str, Any] = {}
     translated = 0
@@ -1256,9 +1457,42 @@ def build_frame_shell_catalog(
             translated += 1
         elif en_us_fallback and key in en_us_fallback and isinstance(en_us_fallback[key], str):
             projected[key] = en_us_fallback[key]
-        else:
+        elif reference_is_english and isinstance(ref_val, str):
             projected[key] = ref_val
+        # 未命中的键跳过，由运行时 FormatJS 安全回退至源码内联英文 defaultMessage，绝不泄漏德语原文。
     return projected, len(reference_map), translated
+
+
+def sync_frame_shell_files_manifest(app: Path) -> int:
+    """若 ion-dist 根目录存在 frame-shell.files.json，按实际文件内容重算 SHA-256 写回以消除哈希失配。"""
+    frontend_root = app / FRONTEND_DIR_REL
+    manifest_path = frontend_root / "frame-shell.files.json"
+    if not manifest_path.is_file():
+        return 0
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    if not isinstance(manifest, dict):
+        return 0
+    rehashed = 0
+    for raw_key, old_sha in list(manifest.items()):
+        if not isinstance(raw_key, str):
+            continue
+        rel = raw_key.lstrip("/")
+        target = frontend_root / rel
+        if not target.is_file():
+            continue
+        new_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+        if not isinstance(old_sha, str) or old_sha.lower() != new_sha:
+            manifest[raw_key] = new_sha
+            rehashed += 1
+    if rehashed > 0:
+        manifest_path.write_bytes(
+            json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+        print(f"Synced frame-shell.files.json hashes ({rehashed} updated)")
+    return rehashed
 
 
 def patch_frame_shell_html(html_text: str, lang_code: str, hash8: str) -> str:
@@ -1337,7 +1571,11 @@ def install_frame_shell_locale(app: Path, lang_code: str) -> bool:
     en_us_fallback = load_json(en_us_path) if en_us_path.is_file() else None
 
     projected, total_keys, translated_keys = build_frame_shell_catalog(
-        ref_map, frontend_pack, lang_code, en_us_fallback
+        ref_map,
+        frontend_pack,
+        lang_code,
+        en_us_fallback,
+        reference_is_english=(ref_name.lower() == "en-us.json"),
     )
     slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     hash8 = hashlib.sha256(slice_bytes).hexdigest()[:8]
@@ -1398,77 +1636,405 @@ def _ensure_asar_dir(header: dict[str, Any], dir_path: str) -> dict[str, Any]:
     return cur
 
 
-def patch_app_asar_frame_shell(app: Path, lang_code: str) -> bool:
-    """若 app.asar 内含本地框架壳层，则以无损单遍追加方式补入切片并同步清单与完整性哈希。"""
-    asar_path = app / APP_ASAR_REL
-    if not asar_path.is_file():
-        return False
+_APP_GATED_MESSAGES_RE = re.compile(
+    r'("en-US\.de-DE\.fr-FR\.ko-KR\.ja-JP\.es-419\.es-ES\.it-IT\.hi-IN\.pt-BR\.id-ID\.[^"]*?\.zh-Hans\.zh-Hant)'
+    r'((?:\.zh-(?:CN|TW|HK))*)("\.split\("\."\))'
+)
+_APP_BOOTSTRAP_LOCALE_FALLBACK_RE = re.compile(
+    r'(featureFlagsOrgUuid:[A-Za-z0-9_$]+\.orgUuid,locale:([A-Za-z0-9_$]+)\?\.locale\?\?)'
+    r'(?:null|"(?:zh-(?:CN|TW|HK))")(,growthbook:\{features:)'
+)
+_APP_SYSTEM_LOCALE_MAP_RE = re.compile(
+    r'(\{en:"en-US",de:"de-DE",fr:"fr-FR",ko:"ko-KR",ja:"ja-JP","es-419":"es-419",es:"es-ES",it:"it-IT",hi:"hi-IN",pt:"pt-BR",id:"id-ID")'
+    r'(?:,zh:"zh-(?:CN|TW|HK)")?(\})'
+)
+_APPIFACT_CATALOGUES_TPL_RE = re.compile(
+    r'(<template\b[^>]*\bid\s*=\s*(["\'])appifact-catalogues\2[^>]*>)([\s\S]*?)(</template>)',
+    re.IGNORECASE,
+)
+_APPIFACT_CATALOGUES_ZH_SCRIPT_RE = re.compile(
+    r"""<script\b[^>]*\bsrc\s*=\s*["']artifact-type/i18n/zh-(?:CN|TW|HK)\.js["'][^>]*>\s*</script>""",
+    re.IGNORECASE,
+)
+_APPIFACT_LANG_ARRAY_RE = re.compile(
+    r'\["de-DE","es-419","es-ES","fr-FR","hi-IN","id-ID","it-IT","ja-JP","ko-KR","pt-BR"(?:,"zh-(?:CN|TW|HK)")*\]'
+)
 
-    data = asar_path.read_bytes()
-    header_size, _header_string, header = read_asar_header(data, asar_path)
-    orig_entry_count = _validate_asar_header_paths(header)
 
-    html_rel = "resources/frame/shell/frame-shell.html"
-    dir_rel = "resources/frame/shell/i18n/frame-shell"
-    manifest_rel = "resources/frame/shell/shell-manifest.json"
+def _replace_exact_alternation(text: str, prefix: str, suffix: str, variants: list[str], target: str) -> str:
+    pat = re.escape(prefix) + "(?:" + "|".join(re.escape(v) for v in variants) + ")" + re.escape(suffix)
+    return re.sub(pat, lambda _m: prefix + target + suffix, text)
 
-    html_node = asar_entry(header, html_rel)
-    dir_node = _asar_node(header, dir_rel)
-    if html_node is None or dir_node is None or not isinstance(dir_node.get("files"), dict):
-        return False
 
-    dir_files: dict[str, Any] = dir_node["files"]
-    candidate_names = [
-        name
-        for name, child in dir_files.items()
-        if isinstance(child, dict) and "files" not in child and not child.get("unpacked") and "link" not in child
-    ]
-    ref_name = pick_reference_frame_shell_name(candidate_names)
-    if not ref_name:
-        return False
+def patch_main_process_build_js(text: str, lang_code: str) -> tuple[str, bool, int, int]:
+    """修补 app.asar/.vite/build/*.js 中 19.x 主进程 3 处语言激活锚点及纯静态 tier_1 标题。"""
+    if not text or not lang_code:
+        return text, False, 0, 0
+    cur = text
+    activation_hit = False
+    activation_changes = 0
+    static_changes = 0
 
-    ref_bytes = read_asar_entry(data, header_size, header, f"{dir_rel}/{ref_name}")
-    orig_html_bytes = read_asar_entry(data, header_size, header, html_rel)
-    if ref_bytes is None or orig_html_bytes is None:
-        return False
+    if "zh-Hans.zh-Hant" in cur and _APP_GATED_MESSAGES_RE.search(cur):
+        activation_hit = True
+        nxt = _APP_GATED_MESSAGES_RE.sub(lambda m: m.group(1) + ".zh-CN.zh-TW.zh-HK" + m.group(3), cur)
+        if nxt != cur:
+            cur = nxt
+            activation_changes += 1
 
-    config = get_language_config(lang_code)
-    require_file(config["frontend_translation"])
-    ref_map = json.loads(ref_bytes.decode("utf-8"))
-    frontend_pack = load_json(config["frontend_translation"])
-
-    en_us_raw = read_frontend_entry(app, "i18n/en-US.json")
-    en_us_fallback = json.loads(en_us_raw.decode("utf-8")) if en_us_raw is not None else None
-
-    projected, total_keys, translated_keys = build_frame_shell_catalog(
-        ref_map, frontend_pack, lang_code, en_us_fallback
-    )
-    slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    hash8 = hashlib.sha256(slice_bytes).hexdigest()[:8]
-
-    slice_rel = f"{dir_rel}/{lang_code}.json"
-    existing_slice = read_asar_entry(data, header_size, header, slice_rel)
-    is_new_slice = asar_entry(header, slice_rel) is None
-
-    patched_html_bytes = patch_frame_shell_html(orig_html_bytes.decode("utf-8"), lang_code, hash8).encode("utf-8")
-
-    upserts: list[tuple[str, bytes, bool]] = []
-    if existing_slice != slice_bytes:
-        upserts.append((slice_rel, slice_bytes, is_new_slice))
-    if patched_html_bytes != orig_html_bytes:
-        upserts.append((html_rel, patched_html_bytes, False))
-
-    manifest_raw = read_asar_entry(data, header_size, header, manifest_rel)
-    if manifest_raw is not None:
-        updated_manifest_bytes = update_frame_shell_manifest(
-            manifest_raw, lang_code, patched_html_bytes, slice_bytes
+    if "featureFlagsOrgUuid:" in cur and _APP_BOOTSTRAP_LOCALE_FALLBACK_RE.search(cur):
+        nxt = _APP_BOOTSTRAP_LOCALE_FALLBACK_RE.sub(
+            lambda m: f'{m.group(1)}"{lang_code}"{m.group(3)}', cur
         )
-        if updated_manifest_bytes != manifest_raw:
-            upserts.append((manifest_rel, updated_manifest_bytes, False))
+        if nxt != cur:
+            cur = nxt
+            activation_changes += 1
 
-    if not upserts:
-        return False
+    if 'id:"id-ID"' in cur and _APP_SYSTEM_LOCALE_MAP_RE.search(cur):
+        activation_hit = True
+        nxt = _APP_SYSTEM_LOCALE_MAP_RE.sub(
+            lambda m: f'{m.group(1)},zh:"{lang_code}"{m.group(2)}', cur
+        )
+        if nxt != cur:
+            cur = nxt
+            activation_changes += 1
 
+    is_cn = lang_code == "zh-CN"
+    is_tw = lang_code == "zh-TW"
+
+    if 'accelerator:"CmdOrCtrl+Shift+W"' in cur:
+        win_label = "窗口" if is_cn else "視窗"
+        fs_label = "全屏" if is_cn else "全螢幕"
+        nxt = re.sub(
+            r'(\[\{label:")(?:Window|窗口|視窗)(",submenu:\[\{role:"close"\},\{role:"close",accelerator:"CmdOrCtrl\+Shift\+W"\},\{label:")(?:Full Screen|全屏|全螢幕)(",accelerator:"F11")',
+            lambda m: m.group(1) + win_label + m.group(2) + fs_label + m.group(3),
+            cur,
+        )
+        if nxt != cur:
+            cur = nxt
+            static_changes += 1
+
+    if any(k in cur for k in ("Folder access request", "文件夹访问请求", "資料夾存取要求")):
+        folder_title = "文件夹访问请求" if is_cn else "資料夾存取要求"
+        folder_single = "允许 Claude 访问此文件夹？" if is_cn else "允許 Claude 存取此資料夾？"
+        nxt = re.sub(
+            r'(title:")(?:Folder access request|文件夹访问请求|資料夾存取要求)(",message:([A-Za-z0-9_$]+\.length===1\?"))'
+            r'(?:Allow Claude to access this folder\?|允许 Claude 访问此文件夹？|允許 Claude 存取此資料夾？)(":)',
+            lambda m: m.group(1) + folder_title + m.group(2) + folder_single + m.group(4),
+            cur,
+        )
+        if nxt != cur:
+            cur = nxt
+            static_changes += 1
+
+    if any(k in cur for k in ("File Access Request", "文件访问请求", "檔案存取要求")):
+        file_title = "文件访问请求" if is_cn else "檔案存取要求"
+        nxt = re.sub(
+            r'(title:")(?:File Access Request|文件访问请求|檔案存取要求)(",message:`)',
+            lambda m: m.group(1) + file_title + m.group(2),
+            cur,
+        )
+        if nxt != cur:
+            cur = nxt
+            static_changes += 1
+
+    if any(k in cur for k in ("workspace disk is nearly full", "工作区磁盘空间即将耗尽", "工作區磁碟空間即將耗盡")):
+        disk_title = "Claude 工作区磁盘空间即将耗尽" if is_cn else "Claude 工作區磁碟空間即將耗盡"
+        nxt = re.sub(
+            r'(title:")(?:Claude\\u2019s workspace disk is nearly full|Claude 工作区磁盘空间即将耗尽|Claude 工作區磁碟空間即將耗盡)(")',
+            lambda m: m.group(1) + disk_title + m.group(2),
+            cur,
+        )
+        if nxt != cur:
+            cur = nxt
+            static_changes += 1
+
+    if "dialog.showErrorBox(" in cur:
+        launch_fail = "Claude Desktop 启动失败" if is_cn else "Claude Desktop 啟動失敗"
+        js_err = "主进程发生 JavaScript 错误" if is_cn else ("主程序發生 JavaScript 錯誤" if is_tw else "主進程發生 JavaScript 錯誤")
+        nxt = re.sub(
+            r'(dialog\.showErrorBox\(")(?:Claude Desktop failed to launch|Claude Desktop 启动失败|Claude Desktop 啟動失敗)(")',
+            lambda m: m.group(1) + launch_fail + m.group(2),
+            cur,
+        )
+        nxt = re.sub(
+            r'(dialog\.showErrorBox\(")(?:A JavaScript error occurred in the main process|主进程发生 JavaScript 错误|主程序發生 JavaScript 錯誤|主進程發生 JavaScript 錯誤)(")',
+            lambda m: m.group(1) + js_err + m.group(2),
+            nxt,
+        )
+        if nxt != cur:
+            cur = nxt
+            static_changes += 1
+
+    return cur, activation_hit, activation_changes, static_changes
+
+
+def patch_local_exec_consent_html(html_text: str, lang_code: str) -> str:
+    """幂等汉化 localExecConsent.html 的纯静态授权提示与取消按钮。"""
+    if not html_text:
+        return html_text
+    is_cn = lang_code == "zh-CN"
+    is_tw = lang_code == "zh-TW"
+    warn_zh = (
+        "断开连接会清除此设备上已存储的该连接器凭据。"
+        if is_cn
+        else ("中斷連線會清除此裝置上已儲存的該連接器憑證。" if is_tw else "中斷連接會清除此裝置上已儲存的該連接器憑證。")
+    )
+    cur = re.sub(
+        r"(>)Disconnecting clears the stored credentials for this connector on\s+this device\.(</span>)",
+        lambda m: m.group(1) + warn_zh + m.group(2),
+        html_text,
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        ">",
+        "</span>",
+        [
+            "断开连接会清除此设备上已存储的该连接器凭据。",
+            "中斷連線會清除此裝置上已儲存的該連接器憑證。",
+            "中斷連接會清除此裝置上已儲存的該連接器憑證。",
+        ],
+        warn_zh,
+    )
+    cur = _replace_exact_alternation(cur, 'id="cancel" type="button">', "</button>", ["Cancel", "取消"], "取消")
+    return cur
+
+
+def patch_local_exec_consent_js(js_text: str, lang_code: str) -> str:
+    """幂等汉化 local_exec_consent 独立授权窗脚本中的纯静态字面量（绝不触碰 ${...} 动态模板）。"""
+    if not js_text:
+        return js_text
+    is_cn = lang_code == "zh-CN"
+    is_tw = lang_code == "zh-TW"
+    cur = js_text
+
+    cur = _replace_exact_alternation(
+        cur,
+        'desc:"',
+        '"',
+        [
+            "Claude will stop using this connector until you connect again.",
+            "在重新连接前，Claude 将停止使用此连接器。",
+            "在重新連線前，Claude 將停止使用此連接器。",
+            "在重新連接前，Claude 將停止使用此連接器。",
+        ],
+        "在重新连接前，Claude 将停止使用此连接器。"
+        if is_cn
+        else ("在重新連線前，Claude 將停止使用此連接器。" if is_tw else "在重新連接前，Claude 將停止使用此連接器。"),
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'primaryLabel:"',
+        '",secondaryLabel:',
+        ["Disconnect", "断开连接", "中斷連線", "中斷連接"],
+        "断开连接" if is_cn else ("中斷連線" if is_tw else "中斷連接"),
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'desc:"',
+        '"',
+        [
+            "Actions your organization allows will run when requested in chat. Actions marked as needing approval will ask in the conversation before running. Cancelling stops further prompts for this connector for a few minutes \u2014 reconnect it in Settings to reset sooner.",
+            "Actions your organization allows will run when requested in chat. Actions marked as needing approval will ask in the conversation before running. Cancelling stops further prompts for this connector for a few minutes \\u2014 reconnect it in Settings to reset sooner.",
+            "对话中请求时，你所在组织允许的操作将自动运行；标记为需批准的操作会在运行前于对话中询问。取消后数分钟内不会再为此连接器弹出提示——如需立即恢复，请在设置中重新连接。",
+            "對話中請求時，你所在組織允許的操作將自動執行；標記為需核准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連線。",
+            "對話中請求時，你所在組織允許的操作將自動執行；標記為需批准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連接。",
+        ],
+        "对话中请求时，你所在组织允许的操作将自动运行；标记为需批准的操作会在运行前于对话中询问。取消后数分钟内不会再为此连接器弹出提示——如需立即恢复，请在设置中重新连接。"
+        if is_cn
+        else (
+            "對話中請求時，你所在組織允許的操作將自動執行；標記為需核准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連線。"
+            if is_tw
+            else "對話中請求時，你所在組織允許的操作將自動執行；標記為需批准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連接。"
+        ),
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'desc:"',
+        '"',
+        [
+            "Your organization set up this connector. You may be asked to sign in.",
+            "你的组织配置了此连接器，你可能需要登录。",
+            "你的組織設定了此連接器，你可能需要登入。",
+        ],
+        "你的组织配置了此连接器，你可能需要登录。" if is_cn else "你的組織設定了此連接器，你可能需要登入。",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'primaryLabel:"',
+        '",secondaryLabel:',
+        ["Connect", "连接", "連線", "連接"],
+        "连接" if is_cn else ("連線" if is_tw else "連接"),
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'title:"',
+        '"',
+        ["Open this site to sign in?", "打开此网站以登录？", "開啟此網站以登入？"],
+        "打开此网站以登录？" if is_cn else "開啟此網站以登入？",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'primaryLabel:"',
+        '",secondaryLabel:',
+        ["Open", "打开", "開啟"],
+        "打开" if is_cn else "開啟",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        '?"',
+        '":`',
+        [
+            "They can use your files. If you didn't upload or change this plugin, don't allow it.",
+            "它们可以访问你的文件。如果你没有上传或修改过此插件，请勿允许。",
+            "它們可以存取你的檔案。如果你沒有上傳或修改過此外掛程式，請勿允許。",
+            "它們可以存取你的檔案。如果你沒有上載或修改過此插件，請勿允許。",
+        ],
+        "它们可以访问你的文件。如果你没有上传或修改过此插件，请勿允许。"
+        if is_cn
+        else (
+            "它們可以存取你的檔案。如果你沒有上傳或修改過此外掛程式，請勿允許。"
+            if is_tw
+            else "它們可以存取你的檔案。如果你沒有上載或修改過此插件，請勿允許。"
+        ),
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'title:"',
+        '"',
+        ["Apply settings from your organization?", "应用来自你所在组织的设置？", "套用來自你所在組織的設定？"],
+        "应用来自你所在组织的设置？" if is_cn else "套用來自你所在組織的設定？",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'primaryLabel:"',
+        '",secondaryLabel:',
+        ["Allow", "允许", "允許"],
+        "允许" if is_cn else "允許",
+    )
+    cur = _replace_exact_alternation(cur, 'secondaryLabel:"', '"', ["Cancel", "取消"], "取消")
+    cur = _replace_exact_alternation(
+        cur,
+        'secondaryLabel:"',
+        '"',
+        ["Don't allow", "不允许", "不允許"],
+        "不允许" if is_cn else "不允許",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        'secondaryLabel:"',
+        '"',
+        ["Quit", "退出", "結束"],
+        "退出" if is_cn else "結束",
+    )
+    cur = _replace_exact_alternation(
+        cur,
+        '.textContent="',
+        '"',
+        [
+            "Only allow these if you trust your organization's IT and expect them to be configured. If you quit, none of your organization's settings are applied and Claude asks again the next time it opens.",
+            "仅在你信任组织的 IT 部门并预期配置这些项时才允许。如果退出，将不会应用任何组织设置，下次打开 Claude 时会再次询问。",
+            "僅在你信任組織的 IT 部門並預期設定這些項目時才允許。如果結束，將不會套用任何組織設定，下次開啟 Claude 時會再次詢問。",
+        ],
+        "仅在你信任组织的 IT 部门并预期配置这些项时才允许。如果退出，将不会应用任何组织设置，下次打开 Claude 时会再次询问。"
+        if is_cn
+        else "僅在你信任組織的 IT 部門並預期設定這些項目時才允許。如果結束，將不會套用任何組織設定，下次開啟 Claude 時會再次詢問。",
+    )
+    return cur
+
+
+def patch_file_viewer_html(html_text: str, lang_code: str) -> str:
+    if not html_text:
+        return html_text
+    title = "预览" if lang_code == "zh-CN" else "預覽"
+    return re.sub(r"<title>(?:Preview|预览|預覽)</title>", f"<title>{title}</title>", html_text)
+
+
+def pick_reference_frame_type_name(names: list[str]) -> str | None:
+    js_names = [n for n in names if n.lower().endswith(".js") and not n.lower().startswith("zh-")]
+    if not js_names:
+        return None
+    for preferred in ("en-US.js", "de-DE.js", "fr-FR.js", "ja-JP.js"):
+        if preferred in js_names:
+            return preferred
+    return sorted(js_names)[0]
+
+
+def build_frame_type_catalog(
+    reference_map: dict[str, Any], frame_types_pack: dict[str, Any]
+) -> tuple[dict[str, Any], int, int]:
+    """按参考编辑器键集投影生成纯 JSON 词典；未译键直接跳过，绝不回退德语原文。"""
+    projected: dict[str, Any] = {}
+    translated = 0
+    for key in reference_map:
+        val = frame_types_pack.get(key)
+        if isinstance(val, str) and val:
+            projected[key] = val
+            translated += 1
+    return projected, len(reference_map), translated
+
+
+def patch_appifact_index_html(html_text: str, artifact_type: str, lang_code: str) -> str:
+    """幂等向 Design/Slides index.html 的 appifact-catalogues 模板与 10 语数组同步追加目标中文。"""
+    if not html_text or not lang_code:
+        return html_text
+    cur = html_text
+    if _APPIFACT_CATALOGUES_TPL_RE.search(cur) and _APPIFACT_LANG_ARRAY_RE.search(cur):
+        script_tag = f'<script src="artifact-type/i18n/{lang_code}.js" data-frame-by-hash></script>'
+        cur = _APPIFACT_CATALOGUES_TPL_RE.sub(
+            lambda m: m.group(1) + _APPIFACT_CATALOGUES_ZH_SCRIPT_RE.sub("", m.group(3)) + script_tag + m.group(4),
+            cur,
+            count=1,
+        )
+        target_arr = f'["de-DE","es-419","es-ES","fr-FR","hi-IN","id-ID","it-IT","ja-JP","ko-KR","pt-BR","{lang_code}"]'
+        cur = _APPIFACT_LANG_ARRAY_RE.sub(target_arr, cur)
+
+    if artifact_type.lower() == "design":
+        loading_text = "正在加载…" if lang_code == "zh-CN" else "正在載入…"
+        cur = re.sub(
+            r'(style="[^"]*">)(?:Loading…|正在加载…|正在載入…)(</p>)',
+            lambda m: m.group(1) + loading_text + m.group(2),
+            cur,
+        )
+    elif artifact_type.lower() == "slides":
+        slides_title = "幻灯片" if lang_code == "zh-CN" else "簡報"
+        cur = re.sub(r"<title>(?:Slides|幻灯片|簡報)</title>", f"<title>{slides_title}</title>", cur)
+    return cur
+
+
+def patch_appifact_thumbnail_json(thumb_bytes: bytes, lang_code: str) -> bytes:
+    try:
+        obj = json.loads(thumb_bytes.decode("utf-8"))
+    except Exception:
+        return thumb_bytes
+    if not isinstance(obj, dict) or not isinstance(obj.get("captureOmits"), list):
+        return thumb_bytes
+    omits = [
+        item
+        for item in obj["captureOmits"]
+        if item not in {
+            "artifact-type/i18n/zh-CN.js",
+            "artifact-type/i18n/zh-TW.js",
+            "artifact-type/i18n/zh-HK.js",
+        }
+    ]
+    omits.append(f"artifact-type/i18n/{lang_code}.js")
+    if omits == obj["captureOmits"]:
+        return thumb_bytes
+    obj["captureOmits"] = omits
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _commit_app_asar_upserts(
+    app: Path,
+    asar_path: Path,
+    data: bytes,
+    header_size: int,
+    header: dict[str, Any],
+    orig_entry_count: int,
+    upserts: list[tuple[str, bytes, bool]],
+) -> None:
+    """以无损单遍追加方式写回 app.asar，保留全部 unpacked/executable/link 元数据并刷新签名完整性。"""
     old_data_start = 8 + header_size
     old_payload = data[old_data_start:]
     append_offset = len(old_payload)
@@ -1516,11 +2082,265 @@ def patch_app_asar_frame_shell(app: Path, lang_code: str) -> bool:
 
     if (app / "Contents/Info.plist").is_file():
         update_electron_asar_integrity(app, "Resources/app.asar", asar_path)
-    print(
-        f"Patched app.asar frame-shell {lang_code} catalog "
-        f"({translated_keys}/{total_keys} translated, v={hash8})"
+
+
+def _collect_app_frame_shell_upserts(
+    app: Path,
+    data: bytes,
+    header_size: int,
+    header: dict[str, Any],
+    lang_code: str,
+) -> tuple[list[tuple[str, bytes, bool]], tuple[int, int, str] | None]:
+    html_rel = "resources/frame/shell/frame-shell.html"
+    dir_rel = "resources/frame/shell/i18n/frame-shell"
+    manifest_rel = "resources/frame/shell/shell-manifest.json"
+
+    html_node = asar_entry(header, html_rel)
+    dir_node = _asar_node(header, dir_rel)
+    if html_node is None or dir_node is None or not isinstance(dir_node.get("files"), dict):
+        return [], None
+
+    dir_files: dict[str, Any] = dir_node["files"]
+    candidate_names = [
+        name
+        for name, child in dir_files.items()
+        if isinstance(child, dict) and "files" not in child and not child.get("unpacked") and "link" not in child
+    ]
+    ref_name = pick_reference_frame_shell_name(candidate_names)
+    if not ref_name:
+        return [], None
+
+    ref_bytes = read_asar_entry(data, header_size, header, f"{dir_rel}/{ref_name}")
+    orig_html_bytes = read_asar_entry(data, header_size, header, html_rel)
+    if ref_bytes is None or orig_html_bytes is None:
+        return [], None
+
+    config = get_language_config(lang_code)
+    require_file(config["frontend_translation"])
+    ref_map = json.loads(ref_bytes.decode("utf-8"))
+    frontend_pack = load_json(config["frontend_translation"])
+
+    en_us_raw = read_frontend_entry(app, "i18n/en-US.json")
+    en_us_fallback = json.loads(en_us_raw.decode("utf-8")) if en_us_raw is not None else None
+
+    projected, total_keys, translated_keys = build_frame_shell_catalog(
+        ref_map,
+        frontend_pack,
+        lang_code,
+        en_us_fallback,
+        reference_is_english=(ref_name.lower() == "en-us.json"),
     )
+    slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    hash8 = hashlib.sha256(slice_bytes).hexdigest()[:8]
+
+    slice_rel = f"{dir_rel}/{lang_code}.json"
+    existing_slice = read_asar_entry(data, header_size, header, slice_rel)
+    is_new_slice = asar_entry(header, slice_rel) is None
+    patched_html_bytes = patch_frame_shell_html(orig_html_bytes.decode("utf-8"), lang_code, hash8).encode("utf-8")
+
+    upserts: list[tuple[str, bytes, bool]] = []
+    if existing_slice != slice_bytes:
+        upserts.append((slice_rel, slice_bytes, is_new_slice))
+    if patched_html_bytes != orig_html_bytes:
+        upserts.append((html_rel, patched_html_bytes, False))
+
+    manifest_raw = read_asar_entry(data, header_size, header, manifest_rel)
+    if manifest_raw is not None:
+        updated_manifest_bytes = update_frame_shell_manifest(
+            manifest_raw, lang_code, patched_html_bytes, slice_bytes
+        )
+        if updated_manifest_bytes != manifest_raw:
+            upserts.append((manifest_rel, updated_manifest_bytes, False))
+    return upserts, (translated_keys, total_keys, hash8)
+
+
+def patch_app_asar_frame_shell(app: Path, lang_code: str) -> bool:
+    """若 app.asar 内含本地框架壳层，则以无损单遍追加方式补入切片并同步清单与完整性哈希。"""
+    asar_path = app / APP_ASAR_REL
+    if not asar_path.is_file():
+        return False
+
+    data = asar_path.read_bytes()
+    header_size, _header_string, header = read_asar_header(data, asar_path)
+    orig_entry_count = _validate_asar_header_paths(header)
+
+    upserts, stats = _collect_app_frame_shell_upserts(app, data, header_size, header, lang_code)
+    if not upserts:
+        return False
+
+    _commit_app_asar_upserts(app, asar_path, data, header_size, header, orig_entry_count, upserts)
+    if stats is not None:
+        translated_keys, total_keys, hash8 = stats
+        print(
+            f"Patched app.asar frame-shell {lang_code} catalog "
+            f"({translated_keys}/{total_keys} translated, v={hash8})"
+        )
     return True
+
+
+def patch_app_asar(
+    app: Path,
+    lang_code: str,
+    *,
+    frame_types_pack_path: Path | None = None,
+) -> dict[str, Any]:
+    """单遍无损修补 app.asar：桌面壳层词库、19.x 主进程语言激活、安全静态标题、授权窗、Frame Shell 与 Design/Slides 切片。"""
+    summary: dict[str, Any] = {
+        "written": False,
+        "desktop_locale_written": False,
+        "main_activation_patches": 0,
+        "main_static_patches": 0,
+        "native_consent_patches": 0,
+        "frame_shell_patched": False,
+        "frame_types_patched": 0,
+    }
+    asar_path = app / APP_ASAR_REL
+    if not asar_path.is_file():
+        return summary
+
+    data = asar_path.read_bytes()
+    header_size, _header_string, header = read_asar_header(data, asar_path)
+    orig_entry_count = _validate_asar_header_paths(header)
+
+    config = get_language_config(lang_code)
+    upserts: list[tuple[str, bytes, bool]] = []
+
+    # 1. 补齐/热更新 app.asar/resources/i18n/<lang_code>.json（彻底修复苹果端长期漏写主进程壳层中文的缺陷！）
+    i18n_dir_node = _asar_node(header, "resources/i18n")
+    desktop_pack_path = config["desktop_translation"]
+    if i18n_dir_node is not None and isinstance(i18n_dir_node.get("files"), dict) and desktop_pack_path.is_file():
+        desktop_bytes = desktop_pack_path.read_bytes()
+        locale_rel = f"resources/i18n/{lang_code}.json"
+        existing_locale = read_asar_entry(data, header_size, header, locale_rel)
+        is_new_locale = asar_entry(header, locale_rel) is None
+        if existing_locale != desktop_bytes:
+            upserts.append((locale_rel, desktop_bytes, is_new_locale))
+            summary["desktop_locale_written"] = True
+
+    # 2. 动态扫描 .vite/build/*.js：PATCH-APP-1/2/3 语言激活补丁 + 安全静态 tier_1 标题
+    build_dir_node = _asar_node(header, ".vite/build")
+    if build_dir_node is not None and isinstance(build_dir_node.get("files"), dict):
+        for name, child in sorted(build_dir_node["files"].items()):
+            if not name.endswith(".js") or not isinstance(child, dict) or "files" in child or child.get("unpacked") or "link" in child:
+                continue
+            rel = f".vite/build/{name}"
+            orig_bytes = read_asar_entry(data, header_size, header, rel)
+            if orig_bytes is None:
+                continue
+            orig_text = orig_bytes.decode("utf-8", errors="replace")
+            patched_text, _act_hit, act_chg, st_chg = patch_main_process_build_js(orig_text, lang_code)
+            summary["main_activation_patches"] += act_chg
+            summary["main_static_patches"] += st_chg
+            if patched_text != orig_text:
+                upserts.append((rel, patched_text.encode("utf-8"), False))
+
+    # 3. 原生授权弹窗 local_exec_consent 与本地预览窗 file_viewer 纯静态三语汉化
+    consent_html_rel = ".vite/renderer/local_exec_consent/localExecConsent.html"
+    orig_consent_html = read_asar_entry(data, header_size, header, consent_html_rel)
+    if orig_consent_html is not None:
+        patched_ch = patch_local_exec_consent_html(orig_consent_html.decode("utf-8"), lang_code).encode("utf-8")
+        if patched_ch != orig_consent_html:
+            upserts.append((consent_html_rel, patched_ch, False))
+            summary["native_consent_patches"] += 1
+
+    consent_assets_node = _asar_node(header, ".vite/renderer/local_exec_consent/assets")
+    if consent_assets_node is not None and isinstance(consent_assets_node.get("files"), dict):
+        for name, child in sorted(consent_assets_node["files"].items()):
+            if not name.endswith(".js") or not isinstance(child, dict) or "files" in child or child.get("unpacked") or "link" in child:
+                continue
+            rel = f".vite/renderer/local_exec_consent/assets/{name}"
+            orig_bytes = read_asar_entry(data, header_size, header, rel)
+            if orig_bytes is None:
+                continue
+            patched_cj = patch_local_exec_consent_js(orig_bytes.decode("utf-8"), lang_code).encode("utf-8")
+            if patched_cj != orig_bytes:
+                upserts.append((rel, patched_cj, False))
+                summary["native_consent_patches"] += 1
+
+    viewer_html_rel = ".vite/renderer/file_viewer/fileViewer.html"
+    orig_viewer_html = read_asar_entry(data, header_size, header, viewer_html_rel)
+    if orig_viewer_html is not None:
+        patched_vh = patch_file_viewer_html(orig_viewer_html.decode("utf-8"), lang_code).encode("utf-8")
+        if patched_vh != orig_viewer_html:
+            upserts.append((viewer_html_rel, patched_vh, False))
+            summary["native_consent_patches"] += 1
+
+    # 4. Frame Shell 切片 + frame-shell.html + shell-manifest.json
+    fs_upserts, fs_stats = _collect_app_frame_shell_upserts(app, data, header_size, header, lang_code)
+    if fs_upserts:
+        upserts.extend(fs_upserts)
+        summary["frame_shell_patched"] = True
+
+    # 5. Design / Slides 制品编辑器独立切片（当 app.asar 含对应目录且存在 frame-types-<lang>.json 时注入）
+    ft_path = frame_types_pack_path or config["frame_types_translation"]
+    if ft_path is not None and Path(ft_path).is_file():
+        ft_pack = load_json(Path(ft_path))
+        if isinstance(ft_pack, dict):
+            for ed_type in ("design", "slides"):
+                base_dir = f"resources/frame/types/{ed_type}"
+                i18n_dir_rel = f"{base_dir}/artifact-type/i18n"
+                html_rel = f"{base_dir}/index.html"
+                i18n_dir_node = _asar_node(header, i18n_dir_rel)
+                html_node = asar_entry(header, html_rel)
+                if (
+                    i18n_dir_node is None
+                    or not isinstance(i18n_dir_node.get("files"), dict)
+                    or html_node is None
+                ):
+                    continue
+                cand_names = [
+                    n
+                    for n, ch in i18n_dir_node["files"].items()
+                    if isinstance(ch, dict) and "files" not in ch and not ch.get("unpacked") and "link" not in ch
+                ]
+                ref_js = pick_reference_frame_type_name(cand_names)
+                if not ref_js:
+                    continue
+                ref_bytes = read_asar_entry(data, header_size, header, f"{i18n_dir_rel}/{ref_js}")
+                orig_html_bytes = read_asar_entry(data, header_size, header, html_rel)
+                if ref_bytes is None or orig_html_bytes is None:
+                    continue
+                ref_map = json.loads(ref_bytes.decode("utf-8"))
+                projected, _ft_total, _ft_translated = build_frame_type_catalog(ref_map, ft_pack)
+                slice_bytes = json.dumps(projected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                slice_rel = f"{i18n_dir_rel}/{lang_code}.js"
+                existing_slice = read_asar_entry(data, header_size, header, slice_rel)
+                is_new_slice = asar_entry(header, slice_rel) is None
+                if existing_slice != slice_bytes:
+                    upserts.append((slice_rel, slice_bytes, is_new_slice))
+
+                patched_html_bytes = patch_appifact_index_html(
+                    orig_html_bytes.decode("utf-8"), ed_type, lang_code
+                ).encode("utf-8")
+                if patched_html_bytes != orig_html_bytes:
+                    upserts.append((html_rel, patched_html_bytes, False))
+
+                thumb_rel = f"{base_dir}/artifact-type/thumbnail/thumbnail.json"
+                orig_thumb = read_asar_entry(data, header_size, header, thumb_rel)
+                if orig_thumb is not None:
+                    patched_thumb = patch_appifact_thumbnail_json(orig_thumb, lang_code)
+                    if patched_thumb != orig_thumb:
+                        upserts.append((thumb_rel, patched_thumb, False))
+                summary["frame_types_patched"] += 1
+
+    if not upserts:
+        return summary
+
+    _commit_app_asar_upserts(app, asar_path, data, header_size, header, orig_entry_count, upserts)
+    summary["written"] = True
+    print(
+        f"Patched app.asar ({lang_code}): desktop={summary['desktop_locale_written']}, "
+        f"activation={summary['main_activation_patches']}, static={summary['main_static_patches']}, "
+        f"consent={summary['native_consent_patches']}, frame_shell={summary['frame_shell_patched']}, "
+        f"frame_types={summary['frame_types_patched']}"
+    )
+    if fs_stats is not None:
+        translated_keys, total_keys, hash8 = fs_stats
+        print(
+            f"Patched app.asar frame-shell {lang_code} catalog "
+            f"({translated_keys}/{total_keys} translated, v={hash8})"
+        )
+    return summary
 
 
 def app_bundle_identifier(app: Path) -> str | None:
@@ -1674,44 +2494,266 @@ def clear_quarantine(app: Path) -> None:
         print("Cleared Gatekeeper quarantine attribute")
 
 
-def set_user_locale(user_home: Path, lang_code: str) -> None:
-    """Write locale into Claude (+ Claude-3p if present) user config."""
-    targets = [
-        user_home / "Library/Application Support/Claude/config.json",
-        user_home / "Library/Application Support/Claude-3p/config.json",
-    ]
+def _is_user_data_migrated_away(user_data_dir: Path) -> bool:
+    if not user_data_dir.is_dir():
+        return False
+    try:
+        return any(p.is_file() for p in user_data_dir.glob(".user-data-left.*"))
+    except OSError:
+        return False
+
+
+def discover_claude_user_data_roots(user_home: Path) -> list[Path]:
+    """发现当前用户的 Claude / Claude-3p 活跃数据目录（修复历史 config.name 判断缺陷并跳过已迁出目录）。"""
+    roots: list[Path] = []
+    app_support = user_home / "Library/Application Support"
+    primary = app_support / "Claude"
+    third_party = app_support / "Claude-3p"
+    if not _is_user_data_migrated_away(primary):
+        roots.append(primary)
+    if third_party.is_dir() and not _is_user_data_migrated_away(third_party):
+        roots.append(third_party)
+
+    # 兼容 Linux 目录布局（仅当目录已存在时纳入）
+    if sys.platform.startswith("linux"):
+        for cand in (user_home / ".config/Claude", user_home / ".config/Claude-3p"):
+            if cand.is_dir() and not _is_user_data_migrated_away(cand) and cand not in roots:
+                roots.append(cand)
+    return roots
+
+
+def find_cowork_account_settings_files(roots: list[Path]) -> list[Path]:
+    """严格只扫描 <userData>/local-agent-mode-sessions/*/*/cowork_account_settings.json（2 层子目录）。"""
+    found: list[Path] = []
+    for root in roots:
+        sessions_root = root / "local-agent-mode-sessions"
+        if not sessions_root.is_dir():
+            continue
+        for lvl1 in sorted(sessions_root.iterdir()):
+            if not lvl1.is_dir():
+                continue
+            for lvl2 in sorted(lvl1.iterdir()):
+                if not lvl2.is_dir():
+                    continue
+                cand = lvl2 / "cowork_account_settings.json"
+                if cand.is_file():
+                    found.append(cand)
+    return found
+
+
+def default_locale_rollback_state_path(user_home: Path) -> Path:
+    return user_home / "Library/Application Support/Claude/.claude-zh-locale-rollback-state.json"
+
+
+def _resolve_sudo_owner(user_home: Path) -> tuple[int | None, int | None]:
     sudo_uid = os.environ.get("SUDO_UID")
     sudo_gid = os.environ.get("SUDO_GID")
-    if not (sudo_uid and sudo_gid) and os.geteuid() == 0:
-        # macOS `do shell script ... with administrator privileges` does not
-        # provide SUDO_UID/GID; preserve the owner of the requested home.
+    geteuid = getattr(os, "geteuid", None)
+    if not (sudo_uid and sudo_gid) and callable(geteuid) and geteuid() == 0:
         owner = user_home.stat()
-        sudo_uid, sudo_gid = str(owner.st_uid), str(owner.st_gid)
+        return owner.st_uid, owner.st_gid
+    if sudo_uid and sudo_gid:
+        return int(sudo_uid), int(sudo_gid)
+    return None, None
 
-    for config in targets:
-        if config.name.startswith("Claude-3p") and not config.parent.exists():
+
+def _apply_owner_and_mode(path: Path, uid: int | None, gid: int | None, mode: int = 0o600) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+    chown = getattr(os, "chown", None)
+    if uid is not None and gid is not None and callable(chown):
+        try:
+            chown(path, uid, gid)
+        except OSError:
+            pass
+
+
+def set_user_locale(
+    user_home: Path,
+    lang_code: str,
+    *,
+    rollback_state_path: Path | None = None,
+) -> None:
+    """Write locale into Claude (+ Claude-3p if present) config.json & cowork_account_settings.json."""
+    roots = discover_claude_user_data_roots(user_home)
+    uid, gid = _resolve_sudo_owner(user_home)
+
+    is_zh_target = lang_code in {"zh-CN", "zh-TW", "zh-HK"}
+    state_path = rollback_state_path or default_locale_rollback_state_path(user_home)
+    state_data: dict[str, Any] = {"version": 1, "entries": {}}
+    state_dirty = False
+    if is_zh_target and state_path.is_file():
+        try:
+            loaded_state = load_json(state_path)
+            if isinstance(loaded_state, dict) and isinstance(loaded_state.get("entries"), dict):
+                state_data = loaded_state
+        except Exception:
+            pass
+
+    def record_original(file_path: Path, kind: str, existed: bool, had_locale: bool, orig_locale: Any) -> None:
+        nonlocal state_dirty
+        if not is_zh_target:
+            return
+        key = str(file_path.resolve())
+        entries = state_data.setdefault("entries", {})
+        # 仅首次记录用户原始基线，二次安装或切语绝不覆写！
+        if key in entries:
+            return
+        entries[key] = {
+            "kind": kind,
+            "existed": existed,
+            "had_locale": had_locale,
+            "original_locale": orig_locale if had_locale else None,
+        }
+        state_dirty = True
+
+    for root in roots:
+        config = root / "config.json"
+        if config.parent.name.startswith("Claude-3p") and not config.parent.exists():
             continue
         config.parent.mkdir(parents=True, exist_ok=True)
+        existed = config.exists()
         data: dict[str, Any] = {}
-        if config.exists():
+        if existed:
             try:
-                data = load_json(config)
-                if not isinstance(data, dict):
-                    data = {}
+                loaded = load_json(config)
+                if isinstance(loaded, dict):
+                    data = loaded
             except Exception:
                 backup = config.with_suffix(".json.bak-invalid")
                 shutil.copy2(config, backup)
                 print(f"Existing config was not valid JSON; backed up to {backup}")
                 data = {}
+        had_locale = "locale" in data
+        orig_locale = data.get("locale")
+        record_original(config, "config", existed, had_locale, orig_locale)
         if data.get("locale") == lang_code:
             print(f"Claude config locale already {lang_code}: {config}")
             continue
         data["locale"] = lang_code
         save_json(config, data)
-        os.chmod(config, 0o600)
-        if sudo_uid and sudo_gid:
-            os.chown(config, int(sudo_uid), int(sudo_gid))
+        _apply_owner_and_mode(config, uid, gid, 0o600)
         print(f"Set Claude config locale: {config} -> {lang_code}")
+
+    # 同步更新 3P 账号设置文件 cowork_account_settings.json 中的 __account_profile.locale
+    # 严禁触碰 Local Storage、Cookies、Token 及任何会话内容！
+    for acct_path in find_cowork_account_settings_files(roots):
+        try:
+            acct_data = load_json(acct_path)
+            if not isinstance(acct_data, dict):
+                continue
+        except Exception:
+            continue
+        profile = acct_data.get("__account_profile")
+        if not isinstance(profile, dict):
+            profile = {}
+            acct_data["__account_profile"] = profile
+        had_acct_locale = "locale" in profile
+        orig_acct_locale = profile.get("locale")
+        record_original(acct_path, "cowork_account_settings", True, had_acct_locale, orig_acct_locale)
+        if profile.get("locale") == lang_code:
+            print(f"Claude account profile locale already {lang_code}: {acct_path}")
+            continue
+        profile["locale"] = lang_code
+        save_json(acct_path, acct_data)
+        _apply_owner_and_mode(acct_path, uid, gid, 0o600)
+        print(f"Set Claude account profile locale: {acct_path} -> {lang_code}")
+
+    if is_zh_target and state_dirty:
+        save_json(state_path, state_data)
+        _apply_owner_and_mode(state_path, uid, gid, 0o600)
+        print(f"Saved locale rollback snapshot: {state_path}")
+
+
+def restore_user_locale(
+    user_home: Path,
+    *,
+    rollback_state_path: Path | None = None,
+) -> None:
+    """卸载还原用户语言偏好：优先按 locale-rollback-state.json 精准恢复，无快照时仅安全回退中文代码且不伤 1P zh-Hans。"""
+    uid, gid = _resolve_sudo_owner(user_home)
+    state_path = rollback_state_path or default_locale_rollback_state_path(user_home)
+
+    if state_path.is_file():
+        try:
+            state_data = load_json(state_path)
+            entries = state_data.get("entries") if isinstance(state_data, dict) else None
+            if isinstance(entries, dict):
+                for raw_path, rec in entries.items():
+                    if not isinstance(rec, dict):
+                        continue
+                    target = Path(raw_path)
+                    if not target.is_file():
+                        continue
+                    kind = rec.get("kind")
+                    existed = bool(rec.get("existed", True))
+                    had_locale = bool(rec.get("had_locale", False))
+                    orig_locale = rec.get("original_locale")
+                    try:
+                        doc = load_json(target)
+                        if not isinstance(doc, dict):
+                            continue
+                    except Exception:
+                        continue
+                    if kind == "cowork_account_settings":
+                        profile = doc.get("__account_profile")
+                        if isinstance(profile, dict):
+                            if had_locale and orig_locale is not None:
+                                profile["locale"] = orig_locale
+                            else:
+                                profile.pop("locale", None)
+                            save_json(target, doc)
+                            _apply_owner_and_mode(target, uid, gid, 0o600)
+                            print(f"Restored account profile locale: {target}")
+                    else:
+                        if had_locale and orig_locale is not None:
+                            doc["locale"] = orig_locale
+                            save_json(target, doc)
+                            _apply_owner_and_mode(target, uid, gid, 0o600)
+                            print(f"Restored Claude config locale ({orig_locale}): {target}")
+                        else:
+                            doc.pop("locale", None)
+                            if not existed and not doc:
+                                target.unlink(missing_ok=True)
+                                print(f"Removed newly created empty config: {target}")
+                            else:
+                                save_json(target, doc)
+                                _apply_owner_and_mode(target, uid, gid, 0o600)
+                                print(f"Removed added locale key from config: {target}")
+                state_path.unlink(missing_ok=True)
+                return
+        except Exception as exc:
+            print(f"Failed to read locale rollback state ({exc}); falling back to safe zh rollback")
+
+    # 无快照兜底：仅将 zh-CN / zh-TW / zh-HK 安全回退为 en-US，绝不误伤官方 1P 的 zh-Hans / zh-Hant
+    zh_codes = {"zh-CN", "zh-TW", "zh-HK"}
+    roots = discover_claude_user_data_roots(user_home)
+    for root in roots:
+        config = root / "config.json"
+        if not config.is_file():
+            continue
+        try:
+            doc = load_json(config)
+            if isinstance(doc, dict) and doc.get("locale") in zh_codes:
+                doc["locale"] = "en-US"
+                save_json(config, doc)
+                _apply_owner_and_mode(config, uid, gid, 0o600)
+                print(f"Reset Claude config locale to en-US: {config}")
+        except Exception:
+            continue
+    for acct_path in find_cowork_account_settings_files(roots):
+        try:
+            doc = load_json(acct_path)
+            profile = doc.get("__account_profile") if isinstance(doc, dict) else None
+            if isinstance(profile, dict) and profile.get("locale") in zh_codes:
+                profile["locale"] = "en-US"
+                save_json(acct_path, doc)
+                _apply_owner_and_mode(acct_path, uid, gid, 0o600)
+                print(f"Reset account profile locale to en-US: {acct_path}")
+        except Exception:
+            continue
 
 
 
@@ -2413,9 +3455,9 @@ def main() -> int:
             quit_claude()
         restored = restore_backup(args.app, args.dry_run)
         if args.dry_run:
-            print(f"[dry-run] Would set Claude config locale under: {args.user_home} to en-US")
+            print(f"[dry-run] Would restore Claude user locale under: {args.user_home}")
         else:
-            set_user_locale(args.user_home, "en-US")
+            restore_user_locale(args.user_home)
             print(f"Restored from backup: {restored}")
             if args.launch:
                 run(["open", "-a", str(args.app)], check=False)
@@ -2475,9 +3517,12 @@ def main() -> int:
         install_desktop_locale(patched_app, lang_code)
         install_statsig_locale(patched_app, lang_code)
         install_dynamic_locale(patched_app, lang_code)
+        patch_index_html_i18n(patched_app, lang_code)
+        patch_ion_standalone_html_titles(patched_app, lang_code)
         install_frame_shell_locale(patched_app, lang_code)
+        sync_frame_shell_files_manifest(patched_app)
         finalize_frontend_target(patched_app, frontend_target)
-        patch_app_asar_frame_shell(patched_app, lang_code)
+        patch_app_asar(patched_app, lang_code)
     finally:
         cleanup_frontend_target(frontend_target)
     resign_app(patched_app)

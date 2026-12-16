@@ -17198,5 +17198,2045 @@
   [
     "\"Your organization\\u2019s launcher started a different version of Claude Code than this app requires, so automatic restarts are paused for this session. Contact your IT team, then send a message to try again.\"",
     "\"你所在組織的啟動器啟動的 Claude Code 版本與本應用要求不符，因此已暫停此會話的自動重啟。請聯繫 IT 團隊，然後發送消息重試。\""
+  ],
+  [
+    "A document your team reads, comments on and edits in place while Claude keeps it current.",
+    "一份供團隊在線閲讀、評論和編輯的文檔，由 Claude 持續保持最新。"
+  ],
+  [
+    "A draft response for each discovery request.",
+    "為每項證據開示請求準備答覆草稿。"
+  ],
+  [
+    "A grid with formulas and formatting that you and Claude fill in together.",
+    "由你和 Claude 共同填寫、支援公式與格式的電子表格。"
+  ],
+  [
+    "A limit was reached.",
+    "已達到限額。"
+  ],
+  [
+    "A message is waiting in the session inbox",
+    "會話收件箱中有一條待處理消息"
+  ],
+  [
+    "A monthly budget with totals and a chart",
+    "帶彙總與圖表的月度預算表"
+  ],
+  [
+    "A plan to approve",
+    "有一份計劃待批准"
+  ],
+  [
+    "A project tracker with owners and due dates",
+    "帶負責人與截止日期的項目跟蹤表"
+  ],
+  [
+    "A reseller bills this organization, so it can't set up Claude Security itself.",
+    "此組織由經銷商代為計費，因此無法自行配置 Claude Security。"
+  ],
+  [
+    "A sales pipeline with a chart by stage",
+    "帶各階段圖表的銷售漏斗表"
+  ],
+  [
+    "A short motion piece that plays in place and exports as video.",
+    "可直接播放並導出為視頻的短動態作品。"
+  ],
+  [
+    "AWS Support case number (optional)",
+    "AWS 支援工單號（可選）"
+  ],
+  [
+    "AWS service identity",
+    "AWS 服務身份"
+  ],
+  [
+    "About sending messages to Claude",
+    "關於向 Claude 發送消息"
+  ],
+  [
+    "Access key",
+    "存取密鑰"
+  ],
+  [
+    "Access key secret",
+    "存取密鑰 Secret"
+  ],
+  [
+    "Access to Justice",
+    "公益司法援助"
+  ],
+  [
+    "Add subscription",
+    "新增訂閲"
+  ],
+  [
+    "Added a repository to project",
+    "已向項目新增代碼倉庫"
+  ],
+  [
+    "Added a repository to project chat",
+    "已向項目對話新增代碼倉庫"
+  ],
+  [
+    "Added a repository to this thread",
+    "已向此對話新增代碼倉庫"
+  ],
+  [
+    "After careful review, we decided to keep the warning in place.",
+    "經審慎複核，我們決定維持該警告。"
+  ],
+  [
+    "After you send this, come back to this page later to see the outcome.",
+    "提交後，請稍後返回此頁面查看審核結果。"
+  ],
+  [
+    "Always allowed for this artifact",
+    "此 Artifact 始終允許"
+  ],
+  [
+    "Animation details",
+    "動畫詳情"
+  ],
+  [
+    "Another app is using the sound.",
+    "其他應用正在佔用音頻輸出。"
+  ],
+  [
+    "Another org in your company",
+    "你公司內的其他組織"
+  ],
+  [
+    "Anthropic has suspended Claude Security.",
+    "Anthropic 已暫停 Claude Security 服務。"
+  ],
+  [
+    "Anthropic organization ID or Console email",
+    "Anthropic 組織 ID 或控制枱郵箱"
+  ],
+  [
+    "Anyone there can use the link. Nobody is emailed.",
+    "該範圍內的任何人都可使用此鏈接。系統不會發送郵件。"
+  ],
+  [
+    "Anything that explains your answer, any evidence, and how you use Claude.",
+    "任何有助於説明你回答的內容、相關證據，以及你如何使用 Claude。"
+  ],
+  [
+    "App ID and API base URL",
+    "應用 ID 與 API 基礎地址"
+  ],
+  [
+    "App view display mode",
+    "應用視圖顯示模式"
+  ],
+  [
+    "App view tool",
+    "應用視圖工具"
+  ],
+  [
+    "App view tool list",
+    "應用視圖工具列表"
+  ],
+  [
+    "Approving opens a new tab in your terminal, which starts your shell in the folder shown.",
+    "批准後會在終端中打開一個新標籤頁，並在所示檔案夾中啟動 Shell。"
+  ],
+  [
+    "Approving types this command into a new tab of your terminal and runs it there, outside Claude's sandbox.",
+    "批准後會將此命令輸入終端的新標籤頁並在 Claude 沙箱外執行。"
+  ],
+  [
+    "Approving types this command into a tab that is already open in your terminal and runs it there, outside Claude's sandbox.",
+    "批准後會將此命令輸入終端中已打開的標籤頁並在 Claude 沙箱外執行。"
+  ],
+  [
+    "Ask Claude for something else",
+    "讓 Claude 做其他事"
+  ],
+  [
+    "Ask Claude to undo it",
+    "讓 Claude 撤銷它"
+  ],
+  [
+    "Back to legal artifacts",
+    "返回法務 Artifact"
+  ],
+  [
+    "Back to the artifact",
+    "返回 Artifact"
+  ],
+  [
+    "Billing account ID (optional)",
+    "結算賬號 ID（可選）"
+  ],
+  [
+    "Billing is not set up. Set up billing to enable Claude Security.",
+    "尚未設定賬單，請先設定賬單以啟用 Claude Security。"
+  ],
+  [
+    "Body param",
+    "請求體參數"
+  ],
+  [
+    "Built with {partner}",
+    "與 {partner} 聯合打造"
+  ],
+  [
+    "By continuing, you confirm you have the right to access content on this site.",
+    "繼續即表示你確認自己有權存取該網站上的內容。"
+  ],
+  [
+    "CSV, Excel, or JSON",
+    "CSV、Excel 或 JSON"
+  ],
+  [
+    "Call ended",
+    "通話已結束"
+  ],
+  [
+    "Call stopped",
+    "通話已停止"
+  ],
+  [
+    "Change account",
+    "切換賬號"
+  ],
+  [
+    "Charts, numbers and tables from your data, each marked with its source.",
+    "基於你的數據生成的圖表、指標與表格，每項均標明來源。"
+  ],
+  [
+    "Check the link you followed.",
+    "請檢查你打開的鏈接是否正確。"
+  ],
+  [
+    "Check your connection and reload the page.",
+    "請檢查網絡連接並重新加載頁面。"
+  ],
+  [
+    "Claude Code no longer finds the session's conversation",
+    "Claude Code 找不到該會話的對話記錄"
+  ],
+  [
+    "Claude Code: Cloud sessions",
+    "Claude Code：雲端會話"
+  ],
+  [
+    "Claude Code: Desktop",
+    "Claude Code：桌面版"
+  ],
+  [
+    "Claude Code: Dynamic workflows",
+    "Claude Code：動態工作流"
+  ],
+  [
+    "Claude Code: Quick setup",
+    "Claude Code：快速配置"
+  ],
+  [
+    "Claude Code: Remote Control",
+    "Claude Code：遠程控制"
+  ],
+  [
+    "Claude Models on Google Cloud (Google managed)",
+    "Google Cloud 上的 Claude 模型（Google 託管）"
+  ],
+  [
+    "Claude built a draft only you can see. Publish and Discard draft each reply as you.",
+    "Claude 生成了僅你可見的草稿。點擊「發佈」或「放棄草稿」將以你的名義回覆。"
+  ],
+  [
+    "Claude can keep working after you close this.",
+    "關閉此頁面後，Claude 仍可繼續工作。"
+  ],
+  [
+    "Claude can search the web using what this artifact sends it.",
+    "Claude 可使用此 Artifact 發送的內容進行聯網搜尋。"
+  ],
+  [
+    "Claude can see images from this artifact and search the web with what it sends.",
+    "Claude 可查看此 Artifact 中的圖片，並使用發送的內容進行聯網搜尋。"
+  ],
+  [
+    "Claude can send data to the domains you allow. HIPAA coverage under your Anthropic BAA does not extend to data sent to domains you configure, including package managers.",
+    "Claude 可向你允許的域名發送數據。你與 Anthropic 簽署的 BAA 中的 HIPAA 合規覆蓋範圍不適用於發送至自定義域名（包括包管理器）的數據。"
+  ],
+  [
+    "Claude can send data to the domains you allow. HIPAA coverage under your Anthropic BAA extends only to data sent to default domains, not to new domains you configure.",
+    "Claude 可向你允許的域名發送數據。你與 Anthropic 簽署的 BAA 中的 HIPAA 合規覆蓋範圍僅適用於預設域名，不適用於你新配置的域名。"
+  ],
+  [
+    "Claude is signed out on the session's SSH host",
+    "該會話所在的 SSH 主機上的 Claude 已退出登入"
+  ],
+  [
+    "Claude needs: sshClientPath as a full path (%LOCALAPPDATA% works only in the Windows app)",
+    "Claude 需要：將 sshClientPath 設為完整路徑（%LOCALAPPDATA% 僅在 Windows 應用中有效）"
+  ],
+  [
+    "Claude needs: sshClientPath as a full path for this computer's operating system",
+    "Claude 需要：將 sshClientPath 設為適用於此計算機操作系統的完整路徑"
+  ],
+  [
+    "Claude needs: sshClientPath as a plain string (REG_SZ) in the registry",
+    "Claude 需要：註冊表中的 sshClientPath 必須為純字符串（REG_SZ）"
+  ],
+  [
+    "Claude needs: sshClientPath to name an .exe file",
+    "Claude 需要：sshClientPath 必須指向一個 .exe 檔案"
+  ],
+  [
+    "Claude needs: sshTransport and sshClientPath both from machine policy (HKLM) or its bootstrap server, with sshTransport set to system-openssh",
+    "Claude 需要：sshTransport 與 sshClientPath 均來自計算機策略（HKLM）或其引導伺服器，且 sshTransport 已設為 system-openssh"
+  ],
+  [
+    "Claude needs: this SSH program under Program Files (Claude could not check its own administrator rights)",
+    "Claude 需要：此 SSH 程序位於 Program Files 目錄下（Claude 無法檢查自身的管理員權限）"
+  ],
+  [
+    "Claude needs: this exact sshClientPath value in machine policy (HKLM) as a plain string (REG_SZ)",
+    "Claude 需要：在計算機策略（HKLM）中以純字符串（REG_SZ）精確配置此 sshClientPath 值"
+  ],
+  [
+    "Claude needs: to run without administrator rights, or this SSH program under Program Files",
+    "Claude 需要：以非管理員權限運行，或將此 SSH 程序安裝到 Program Files 目錄下"
+  ],
+  [
+    "Clear cache and restart",
+    "清除緩存並重啟"
+  ],
+  [
+    "Cleared selection",
+    "已清除選擇"
+  ],
+  [
+    "Click to hide, drag to move",
+    "點擊隱藏，拖動移動"
+  ],
+  [
+    "Come back to this page later to see the outcome.",
+    "請稍後返回此頁面查看審核結果。"
+  ],
+  [
+    "Company name (optional)",
+    "公司名稱（可選）"
+  ],
+  [
+    "Computer action",
+    "電腦操作"
+  ],
+  [
+    "Configuration source: managed by your organization (device management or a configuration server)",
+    "配置來源：由你的組織託管（設備管理或配置伺服器）"
+  ],
+  [
+    "Confirm this to send the request.",
+    "請先勾選確認再提交請求。"
+  ],
+  [
+    "Confirm your email address",
+    "確認你的電子郵箱地址"
+  ],
+  [
+    "Connect Gmail to Claude to quickly find important emails and understand long conversations. Claude can search through your messages, read entire email threads to give you context, and help you stay on top of your inbox. Perfect for finding that message you remember sending, catching up on email chains you missed, or preparing for meetings.",
+    "將 Gmail 連接到 Claude，快速查找重要郵件並理清冗長往來。Claude 可以搜尋郵件、閲讀完整會話脈絡以獲取上下文，助你輕鬆掌控收件箱。非常適合找回發過的郵件、補看錯過的郵件串或準備會議。"
+  ],
+  [
+    "Continue without these connectors",
+    "不使用這些連接器繼續"
+  ],
+  [
+    "Continue without this connector",
+    "不使用此連接器繼續"
+  ],
+  [
+    "Contractual obligations",
+    "合同義務"
+  ],
+  [
+    "Conversation ID",
+    "對話 ID"
+  ],
+  [
+    "Creates a blank artifact with Claude on the side.",
+    "創建一個空白 Artifact，並在側邊打開 Claude。"
+  ],
+  [
+    "Creating file",
+    "正在創建檔案"
+  ],
+  [
+    "DD API key (32 hex chars)",
+    "Datadog API 密鑰（32 位十六進制字符）"
+  ],
+  [
+    "DD application key (40 hex chars)",
+    "Datadog 應用密鑰（40 位十六進制字符）"
+  ],
+  [
+    "Deleting project file",
+    "正在刪除項目檔案"
+  ],
+  [
+    "Deprecated with no end date",
+    "已棄用（無停用日期）"
+  ],
+  [
+    "Design System",
+    "設計系統"
+  ],
+  [
+    "Dictation stopped. Try again.",
+    "語音聽寫已停止，請重試。"
+  ],
+  [
+    "Digits only. Looks like 123456789012.",
+    "僅限數字，格式類似 123456789012。"
+  ],
+  [
+    "Don't use a connector",
+    "不使用連接器"
+  ],
+  [
+    "Drive folder",
+    "雲端硬盤檔案夾"
+  ],
+  [
+    "Each buyer question, from draft to release.",
+    "追蹤買方的每一個問題，從起草到發佈全程可查。"
+  ],
+  [
+    "Each use of AI, with a first-pass risk level.",
+    "梳理每一項 AI 用例，並給出初步風險等級。"
+  ],
+  [
+    "Earlier request",
+    "較早的請求"
+  ],
+  [
+    "Edit the page",
+    "編輯頁面"
+  ],
+  [
+    "Editing file",
+    "正在編輯檔案"
+  ],
+  [
+    "Editing off",
+    "已關閉編輯"
+  ],
+  [
+    "End call",
+    "結束通話"
+  ],
+  [
+    "End the call to bring the tools back.",
+    "結束通話以恢復工具欄。"
+  ],
+  [
+    "Enter one @microsoft.com or @anthropic.com address.",
+    "請輸入一個 @microsoft.com 或 @anthropic.com 郵箱地址。"
+  ],
+  [
+    "Enter the name from Foundry.",
+    "請輸入 Foundry 中的名稱。"
+  ],
+  [
+    "Every citation in a brief or article, checked against its source.",
+    "將訴狀或文章中的每一處引文逐一與原始出處核對。"
+  ],
+  [
+    "Every filing deadline for each of your entities.",
+    "彙總旗下所有法律實體的每一項申報截止日期。"
+  ],
+  [
+    "Every open matter, with what needs attention first.",
+    "一覽所有進行中的案件事項，優先標出待關注重點。"
+  ],
+  [
+    "Example controls",
+    "示例控件"
+  ],
+  [
+    "Failed to attach to device",
+    "連接設備失敗"
+  ],
+  [
+    "Failed to build app",
+    "構建應用失敗"
+  ],
+  [
+    "Failed to capture screen",
+    "截取屏幕失敗"
+  ],
+  [
+    "Failed to change appearance",
+    "切換外觀失敗"
+  ],
+  [
+    "Failed to change keyboard",
+    "切換鍵盤失敗"
+  ],
+  [
+    "Failed to change the plugin's access.",
+    "更改插件存取權限失敗。"
+  ],
+  [
+    "Failed to check appearance",
+    "檢查外觀失敗"
+  ],
+  [
+    "Failed to compare branches.",
+    "比較分支失敗。"
+  ],
+  [
+    "Failed to create plugin.",
+    "創建插件失敗。"
+  ],
+  [
+    "Failed to create project. You can try again.",
+    "創建項目失敗，請重試。"
+  ],
+  [
+    "Failed to create skill",
+    "創建技能失敗"
+  ],
+  [
+    "Failed to debug app",
+    "調試應用失敗"
+  ],
+  [
+    "Failed to delete plugin",
+    "刪除插件失敗"
+  ],
+  [
+    "Failed to detach from device",
+    "斷開設備失敗"
+  ],
+  [
+    "Failed to fetch CLI exec policies.",
+    "獲取 CLI 執行策略失敗。"
+  ],
+  [
+    "Failed to inspect screen",
+    "檢查屏幕元素失敗"
+  ],
+  [
+    "Failed to load skill",
+    "加載技能失敗"
+  ],
+  [
+    "Failed to load skill files",
+    "加載技能檔案失敗"
+  ],
+  [
+    "Failed to open app",
+    "打開應用失敗"
+  ],
+  [
+    "Failed to open link",
+    "打開鏈接失敗"
+  ],
+  [
+    "Failed to press button",
+    "按下按鈕失敗"
+  ],
+  [
+    "Failed to press key",
+    "按下按鍵失敗"
+  ],
+  [
+    "Failed to read device logs",
+    "讀取設備日誌失敗"
+  ],
+  [
+    "Failed to remove the plugin's access setting.",
+    "移除插件存取設定失敗。"
+  ],
+  [
+    "Failed to retry the scan",
+    "重新掃描失敗"
+  ],
+  [
+    "Failed to rotate device",
+    "旋轉設備失敗"
+  ],
+  [
+    "Failed to save skill",
+    "儲存技能失敗"
+  ],
+  [
+    "Failed to start the stream",
+    "啟動流式傳輸失敗"
+  ],
+  [
+    "Failed to submit registration",
+    "提交註冊失敗"
+  ],
+  [
+    "Failed to swipe",
+    "滑動操作失敗"
+  ],
+  [
+    "Failed to tap",
+    "輕觸操作失敗"
+  ],
+  [
+    "Failed to toggle plugin",
+    "切換插件狀態失敗"
+  ],
+  [
+    "Failed to trace a touch",
+    "追蹤觸控路徑失敗"
+  ],
+  [
+    "Failed to type",
+    "輸入文本失敗"
+  ],
+  [
+    "Failed to upload icon. You can try again.",
+    "上傳圖標失敗，請重試。"
+  ],
+  [
+    "Failed to upload skill",
+    "上傳技能失敗"
+  ],
+  [
+    "Failed to use the device",
+    "使用設備失敗"
+  ],
+  [
+    "File must be an MCPB or DXT file",
+    "檔案必須為 MCPB 或 DXT 格式"
+  ],
+  [
+    "File type is not supported",
+    "不支援此檔案類型"
+  ],
+  [
+    "File upload failed",
+    "檔案上傳失敗"
+  ],
+  [
+    "Filename contains control characters",
+    "檔案名包含控制字符"
+  ],
+  [
+    "Filename contains invalid path characters",
+    "檔案名包含無效的路徑字符"
+  ],
+  [
+    "Filings and news for the court cases you follow.",
+    "追蹤你關注案件的最新法院文書與新聞動態。"
+  ],
+  [
+    "Filter: {current}",
+    "篩選：{current}"
+  ],
+  [
+    "For Claude to work from",
+    "供 Claude 基於此開展工作"
+  ],
+  [
+    "For other restricted projects. Each project is reviewed on its own.",
+    "用於填寫其他受限項目，每個項目將單獨審核。"
+  ],
+  [
+    "From this artifact",
+    "來自此 Artifact"
+  ],
+  [
+    "From your chat",
+    "來自你的對話"
+  ],
+  [
+    "From your schedule",
+    "來自你的計劃任務"
+  ],
+  [
+    "From your watch",
+    "來自你的監聽"
+  ],
+  [
+    "GCP service identity",
+    "GCP 服務身份"
+  ],
+  [
+    "Get new link",
+    "獲取新鏈接"
+  ],
+  [
+    "Getting link",
+    "正在獲取鏈接"
+  ],
+  [
+    "Gong access key",
+    "Gong 存取密鑰"
+  ],
+  [
+    "Google Cloud organization ID or domain",
+    "Google Cloud 組織 ID 或域名"
+  ],
+  [
+    "Google Drive file",
+    "Google Drive 檔案"
+  ],
+  [
+    "Got another warning?",
+    "收到了另一條警告？"
+  ],
+  [
+    "Government / public sector",
+    "政府 / 公共部門"
+  ],
+  [
+    "Has AWS marked the case as resolved? (optional)",
+    "AWS 是否已將該工單標記為已解決？（可選）"
+  ],
+  [
+    "Healthcare / HIPAA",
+    "醫療健康 / HIPAA"
+  ],
+  [
+    "Hide completely",
+    "完全隱藏"
+  ],
+  [
+    "Hide tools",
+    "隱藏工具"
+  ],
+  [
+    "If you followed a link from a restriction message, try it again later.",
+    "如果你是通過限制通知中的鏈接進入此頁面，請稍後再試。"
+  ],
+  [
+    "Install failed",
+    "安裝失敗"
+  ],
+  [
+    "Invite request couldn't be submitted. You can try again.",
+    "無法提交邀請申請，請重試。"
+  ],
+  [
+    "Invite requests couldn't be submitted. You can try again.",
+    "無法提交多條邀請申請，請重試。"
+  ],
+  [
+    "It can start tasks without a click and see replies, which may draw on your past chats. Editors can change the tasks.",
+    "無需點擊即可啟動任務並查看回復，回覆可能會參考你的歷史對話。編輯者可以修改這些任務。"
+  ],
+  [
+    "Launch in AWS",
+    "在 AWS 中啟動"
+  ],
+  [
+    "Legal / attorney-client privilege",
+    "法律 / 律師-客户保密特權"
+  ],
+  [
+    "Legal artifacts",
+    "法務 Artifact"
+  ],
+  [
+    "Let it use Claude",
+    "允許其使用 Claude"
+  ],
+  [
+    "Let this artifact send messages to Claude",
+    "允許此 Artifact 向 Claude 發送消息"
+  ],
+  [
+    "Let this artifact start voice calls",
+    "允許此 Artifact 發起語音通話"
+  ],
+  [
+    "Let this artifact use Claude with your connectors?",
+    "允許此 Artifact 通過你的連接器使用 Claude？"
+  ],
+  [
+    "Looks like 01A2B3-C4D5E6-F7890A.",
+    "格式類似 01A2B3-C4D5E6-F7890A。"
+  ],
+  [
+    "MCP Resources",
+    "MCP 資源"
+  ],
+  [
+    "Make it yours: {name}",
+    "複製為你的版本：{name}"
+  ],
+  [
+    "Marks each clause as standard, fallback or deviation.",
+    "將每一條款標註為標準條款、備選條款或偏離條款。"
+  ],
+  [
+    "Member removed, but stopping their sharing failed.",
+    "成員已移除，但停止其共享內容失敗。"
+  ],
+  [
+    "Member's invite request",
+    "成員邀請申請"
+  ],
+  [
+    "Memory edit returned a non-stream response",
+    "記憶編輯返回了非流式響應"
+  ],
+  [
+    "Memory edit stream error",
+    "記憶編輯流式傳輸錯誤"
+  ],
+  [
+    "Microphone is in use by another application",
+    "麥克風正被其他應用程序佔用"
+  ],
+  [
+    "Missing required .mcpb or .dxt file",
+    "缺少必需的 .mcpb 或 .dxt 檔案"
+  ],
+  [
+    "Model change couldn't be applied after the SSH session reattached.",
+    "SSH 會話重新連接後，未能應用模型切換。"
+  ],
+  [
+    "My account was compromised and I still need to secure it",
+    "我的賬號遭到入侵，目前仍需採取安全加固措施"
+  ],
+  [
+    "Needs your OK.",
+    "需要你的確認。"
+  ],
+  [
+    "New inquiries in one queue, with possible conflicts flagged.",
+    "將新客户諮詢歸入同一隊列，並標記潛在利益衝突。"
+  ],
+  [
+    "No artifacts match your search and filter",
+    "沒有符合搜尋與篩選條件的 Artifact"
+  ],
+  [
+    "No end date",
+    "無截止日期"
+  ],
+  [
+    "No linked GitHub App installation. Connect GitHub to enable Claude Security.",
+    "未關聯 GitHub 應用安裝，請先連接 GitHub 以啟用 Claude Security。"
+  ],
+  [
+    "No setup needed. Each user signs in to Notion",
+    "無需配置，每位用户直接登入 Notion 即可"
+  ],
+  [
+    "No setup needed. Each user signs in to Sentry",
+    "無需配置，每位用户直接登入 Sentry 即可"
+  ],
+  [
+    "Nobody has joined yet",
+    "暫無人加入"
+  ],
+  [
+    "Not applied yet. Read this, then press Apply again.",
+    "尚未應用。請先閲讀此內容，再按一次「應用」。"
+  ],
+  [
+    "Not sure",
+    "不確定"
+  ],
+  [
+    "Not valid JSON. Check the commas, quotes, and brackets here.",
+    "JSON 格式無效，請檢查此處的逗號、引號和括號。"
+  ],
+  [
+    "Notes, a doc, a PDF, or a spreadsheet",
+    "筆記、文檔、PDF 或電子表格"
+  ],
+  [
+    "Notes, a doc, or a photo of a sketch",
+    "筆記、文檔或草圖照片"
+  ],
+  [
+    "Notes, a draft, a PDF, or a CSV",
+    "筆記、草稿、PDF 或 CSV"
+  ],
+  [
+    "Notion page",
+    "Notion 頁面"
+  ],
+  [
+    "Off also turns GitHub analytics off.",
+    "關閉此項同時也會關閉 GitHub 分析。"
+  ],
+  [
+    "Office Agents: Let Claude work across apps",
+    "Office 智能體：讓 Claude 跨應用協作"
+  ],
+  [
+    "On changes to the data",
+    "當數據發生變化時"
+  ],
+  [
+    "On the next screen, continue with email.",
+    "在下一頁面中，使用電子郵箱繼續。"
+  ],
+  [
+    "Open lawsuits and what is set aside for them.",
+    "彙總未決訴訟及其對應計提準備金情況。"
+  ],
+  [
+    "Or say it your own way",
+    "或用你自己的話描述"
+  ],
+  [
+    "Outside access ends",
+    "外部存取截止時間"
+  ],
+  [
+    "Outside sites found: {sites}",
+    "發現外部網站：{sites}"
+  ],
+  [
+    "Outside your company",
+    "你公司外部"
+  ],
+  [
+    "Own use, resale, training, regions.",
+    "自用、轉售、模型訓練、使用地區等。"
+  ],
+  [
+    "Part of it is live. Ask Claude to publish the rest.",
+    "部分內容已上線。請讓 Claude 發佈其餘部分。"
+  ],
+  [
+    "Paste a Vercel access token from your account settings.",
+    "粘貼來自你 Vercel 賬號設定的存取令牌。"
+  ],
+  [
+    "Paste a bot or user OAuth token from your Slack app's OAuth & Permissions page.",
+    "粘貼來自你 Slack 應用「OAuth 與權限」頁面的機器人或用户 OAuth 令牌。"
+  ],
+  [
+    "Paste a fine-grained personal access token or a classic PAT with the repo scopes you want Claude to reach.",
+    "粘貼具有希望 Claude 存取的倉庫權限的細粒度個人存取令牌或經典 PAT。"
+  ],
+  [
+    "Paste a personal API key issued for your Linear workspace.",
+    "粘貼為你的 Linear 工作區簽發的個人 API 密鑰。"
+  ],
+  [
+    "Paste a personal access token from your Asana developer console.",
+    "粘貼來自你 Asana 開發者控制枱的個人存取令牌。"
+  ],
+  [
+    "Paste a personal access token with the api scope (or read_api for read-only access).",
+    "粘貼具有 api 權限（或僅需只讀存取時的 read_api 權限）的個人存取令牌。"
+  ],
+  [
+    "Paste a private app access token from your HubSpot developer settings.",
+    "粘貼來自你 HubSpot 開發者設定的私有應用存取令牌。"
+  ],
+  [
+    "Paste a restricted or secret API key. A read-only restricted key is enough for lookups.",
+    "粘貼受限密鑰或私密 API 密鑰。僅需查詢時，只讀受限密鑰即可。"
+  ],
+  [
+    "Paste an internal integration secret from your Notion integration settings, then share the relevant pages with that integration.",
+    "粘貼來自你 Notion 集成設定的內部集成密鑰，並將相關頁面共享給該集成。"
+  ],
+  [
+    "Paste an internal-integration auth token from Sentry.",
+    "粘貼來自 Sentry 的內部集成身份驗證令牌。"
+  ],
+  [
+    "Paste your Datadog API key. The application key is optional but required for read-side queries.",
+    "粘貼你的 Datadog API 密鑰。應用密鑰為可選項，但執行只讀查詢時必填。"
+  ],
+  [
+    "Payment confirmation failed",
+    "付款確認失敗"
+  ],
+  [
+    "Presenting file(s)...",
+    "正在展示檔案..."
+  ],
+  [
+    "Project number",
+    "項目編號"
+  ],
+  [
+    "Public link and guests invited before then",
+    "公開鏈接及此前受邀的訪客"
+  ],
+  [
+    "Read the rest in Chat",
+    "在對話中閲讀其餘內容"
+  ],
+  [
+    "Reading project file",
+    "正在讀取項目檔案"
+  ],
+  [
+    "Ready-made artifacts for legal work.",
+    "面向法務工作的開箱即用 Artifact。"
+  ],
+  [
+    "Received your message",
+    "已收到你的消息"
+  ],
+  [
+    "Recorded demonstration",
+    "錄製的演示"
+  ],
+  [
+    "Removed by your admin",
+    "已被你的管理員移除"
+  ],
+  [
+    "Replying to",
+    "正在回覆"
+  ],
+  [
+    "Request a review of a restriction",
+    "申請複核存取限制"
+  ],
+  [
+    "Request form",
+    "申請表單"
+  ],
+  [
+    "Requester",
+    "申請人"
+  ],
+  [
+    "Review requested on",
+    "複核申請提交於"
+  ],
+  [
+    "Screen and voice",
+    "屏幕與語音"
+  ],
+  [
+    "Seat upgrade request",
+    "席位升級申請"
+  ],
+  [
+    "See what I attached.",
+    "查看我附加的內容。"
+  ],
+  [
+    "Send messages to Claude",
+    "向 Claude 發送消息"
+  ],
+  [
+    "Session: not attached",
+    "會話：未關聯"
+  ],
+  [
+    "Share with a company",
+    "共享給公司"
+  ],
+  [
+    "Share with an org",
+    "共享給組織"
+  ],
+  [
+    "Shared screen",
+    "已共享屏幕"
+  ],
+  [
+    "Shared. Nobody was emailed, so send people the link.",
+    "已共享。系統未發送郵件通知，請自行將鏈接發送給對方。"
+  ],
+  [
+    "Show comment",
+    "顯示評論"
+  ],
+  [
+    "Show earlier",
+    "顯示更早記錄"
+  ],
+  [
+    "Show edit",
+    "顯示編輯"
+  ],
+  [
+    "Show tools",
+    "顯示工具"
+  ],
+  [
+    "Show {count} replies",
+    "顯示 {count} 條回覆"
+  ],
+  [
+    "Sign in to view this page.",
+    "請登入以查看此頁面。"
+  ],
+  [
+    "Skills: Share with groups",
+    "技能：與群組共享"
+  ],
+  [
+    "Skills: Share with organization",
+    "技能：與組織共享"
+  ],
+  [
+    "Some invites couldn't be sent. You can try again.",
+    "部分邀請未能發送，請重試。"
+  ],
+  [
+    "Some of it may have been a gray area or against the terms, and I agree to stop it.",
+    "其中部分使用方式可能處於灰色地帶或違反了條款，我同意停止此類使用。"
+  ],
+  [
+    "Someone changed the same part of the app. Ask Claude to update the draft.",
+    "有人修改了應用的同一部分。請讓 Claude 更新草稿。"
+  ],
+  [
+    "Something went wrong with dictation.",
+    "語音聽寫出現錯誤。"
+  ],
+  [
+    "Start from a file",
+    "從檔案開始"
+  ],
+  [
+    "Start from a screenshot or sketch",
+    "從截圖或草圖開始"
+  ],
+  [
+    "Start it again",
+    "重新啟動"
+  ],
+  [
+    "Start verification",
+    "開始驗證"
+  ],
+  [
+    "Starting a voice call with Claude",
+    "正在與 Claude 發起語音通話"
+  ],
+  [
+    "Still not working? You can reach out to",
+    "仍然無法解決？你可以聯繫"
+  ],
+  [
+    "Stop any scheduled tasks under Routines.",
+    "可在「例程」中停止任意計劃任務。"
+  ],
+  [
+    "Stop background work",
+    "停止後台任務"
+  ],
+  [
+    "Stream error",
+    "流式傳輸錯誤"
+  ],
+  [
+    "Submitting this report will send the entire current conversation to Anthropic for future improvements to our models. Submitting feedback will also submit the comments and additions of other users active in the Artifact.",
+    "提交此報告會將當前完整對話發送給 Anthropic，用於未來改進模型。提交反饋時也會一併提交該 Artifact 中其他活躍用户的評論和補充內容。"
+  ],
+  [
+    "Subscription ID",
+    "訂閲 ID"
+  ],
+  [
+    "Supported Regions Policy",
+    "支援地區政策"
+  ],
+  [
+    "Thank you for taking the time to submit your request.",
+    "感謝你抽出時間提交申請。"
+  ],
+  [
+    "The connection to the connector closed while the tool was running.",
+    "工具運行期間與連接器的連接已斷開。"
+  ],
+  [
+    "The connector returned an error or an invalid response.",
+    "連接器返回了錯誤或無效響應。"
+  ],
+  [
+    "The download isn't open to the viewer",
+    "查看者無權下載此內容"
+  ],
+  [
+    "The draft changed. Try it first.",
+    "草稿已更新，請先試用。"
+  ],
+  [
+    "The host is out of processes, memory, or open files, so automatic restarts are paused for this session. You can archive sessions or close programs you no longer need there, then send a message to try again.",
+    "主機進程數、內存或打開檔案數已耗盡，此會話的自動重啟已暫停。你可以在該主機上歸檔會話或關閉不再需要的程序，然後發送消息重試。"
+  ],
+  [
+    "The last day to give notice on each contract.",
+    "記錄每份合同發出續約或終止通知的最後期限。"
+  ],
+  [
+    "The microphone is not allowed for this page. Allow it, then try again.",
+    "此頁面未獲麥克風權限。請允許使用麥克風後重試。"
+  ],
+  [
+    "The people who built or edit it control what it sends, and you can turn this off later in permissions.",
+    "構建或編輯此 Artifact 的人可以控制它發送的內容，你之後可以在權限設定中關閉。"
+  ],
+  [
+    "The recording is already being sent. Wait for that send to finish.",
+    "錄製內容已在發送中，請等待本次發送完成。"
+  ],
+  [
+    "The recording is no longer available. Record it again.",
+    "該錄製內容已不可用，請重新錄製。"
+  ],
+  [
+    "The request includes your email address, which they may share with an admin.",
+    "此請求會包含你的電子郵箱地址，對方可能會將其分享給管理員。"
+  ],
+  [
+    "The safety check stopped this change.",
+    "安全檢查已阻止此次更改。"
+  ],
+  [
+    "The same questions asked of a stack of documents.",
+    "針對整批文檔統一提出相同問題並彙總對比。"
+  ],
+  [
+    "The same questions, answered for every country or state.",
+    "按國家或州逐一彙總同一組法律問題的解答。"
+  ],
+  [
+    "The server refused the bulk change.",
+    "伺服器拒絕了此次批量更改。"
+  ],
+  [
+    "The server refused this dictation.",
+    "伺服器拒絕了此次語音聽寫。"
+  ],
+  [
+    "The session's SSH connection was removed or replaced",
+    "該會話的 SSH 連接已被移除或替換"
+  ],
+  [
+    "The sign-in was refused.",
+    "登入請求被拒絕。"
+  ],
+  [
+    "The sound could not be played.",
+    "無法播放此音頻。"
+  ],
+  [
+    "The terms these answers mention are",
+    "這些選項所提及的條款包括"
+  ],
+  [
+    "The usage limit is reached.",
+    "已達到使用限額。"
+  ],
+  [
+    "Their branches stay.",
+    "對應的分支會保留。"
+  ],
+  [
+    "There was nothing to download",
+    "沒有可下載的內容"
+  ],
+  [
+    "These org members",
+    "這些組織成員"
+  ],
+  [
+    "This artifact gets the transcript, and your microphone stays on until the call ends.",
+    "此 Artifact 會獲取通話文字記錄，且你的麥克風在通話結束前將保持開啟。"
+  ],
+  [
+    "This artifact has reached its comment thread limit, so this comment was not posted.",
+    "此 Artifact 的評論串數量已達上限，因此未發佈該評論。"
+  ],
+  [
+    "This artifact has reached its guest limit. Let the person who shared it know.",
+    "此 Artifact 的訪客人數已達上限，請告知分享者。"
+  ],
+  [
+    "This artifact is on a call with Claude",
+    "此 Artifact 正在與 Claude 通話中"
+  ],
+  [
+    "This artifact is on a call with Claude and is showing Claude pictures",
+    "此 Artifact 正在與 Claude 通話並向其展示圖片"
+  ],
+  [
+    "This draft is gone.",
+    "此草稿已不存在。"
+  ],
+  [
+    "This file type needs code execution",
+    "此檔案類型需要啟用代碼執行功能"
+  ],
+  [
+    "This is not available to this widget. You can ask Claude directly.",
+    "此小組件不支援該操作，你可以直接詢問 Claude。"
+  ],
+  [
+    "This message has too many files to add the recording. Remove some and try again.",
+    "此消息包含的檔案過多，無法新增錄製內容。請移除部分檔案後重試。"
+  ],
+  [
+    "This org member",
+    "此組織成員"
+  ],
+  [
+    "This removes guests who only have access this way.",
+    "此操作會移除僅通過此方式獲得存取權限的訪客。"
+  ],
+  [
+    "This request was closed. To ask about it, email usersafety@anthropic.com.",
+    "此申請已關閉。如有疑問，請發送郵件至 usersafety@anthropic.com。"
+  ],
+  [
+    "This thread has reached its comment limit, so this comment was not posted.",
+    "此評論串的評論數量已達上限，因此未發佈該評論。"
+  ],
+  [
+    "This version of Claude Code is too old to start a session, so automatic restarts are paused for this session. Update Claude, then send a message to try again.",
+    "當前 Claude Code 版本過舊，無法啟動會話，此會話的自動重啟已暫停。請更新 Claude 後發送消息重試。"
+  ],
+  [
+    "To ask about a different account, switch to it first.",
+    "如需諮詢其他賬號，請先切換至對應賬號。"
+  ],
+  [
+    "Too many requests.",
+    "請求過於頻繁。"
+  ],
+  [
+    "Tool execution failed",
+    "工具執行失敗"
+  ],
+  [
+    "Toolbar moved left",
+    "工具欄已移至左側"
+  ],
+  [
+    "Toolbar moved right",
+    "工具欄已移至右側"
+  ],
+  [
+    "Toolbar moved to bottom",
+    "工具欄已移至底部"
+  ],
+  [
+    "Try again later. To ask about a warning now, email usersafety@anthropic.com.",
+    "請稍後再試。如需立即諮詢警告事宜，請發送郵件至 usersafety@anthropic.com。"
+  ],
+  [
+    "Try again. To ask about a warning now, email usersafety@anthropic.com.",
+    "請重試。如需立即諮詢警告事宜，請發送郵件至 usersafety@anthropic.com。"
+  ],
+  [
+    "Understand your schedule and optimize your time",
+    "瞭解你的日程安排並高效規劃時間"
+  ],
+  [
+    "Undo that",
+    "撤銷該操作"
+  ],
+  [
+    "Unknown type",
+    "未知類型"
+  ],
+  [
+    "Untitled animation",
+    "未命名動畫"
+  ],
+  [
+    "Untitled spreadsheet",
+    "未命名電子表格"
+  ],
+  [
+    "Untitled whiteboard",
+    "未命名白板"
+  ],
+  [
+    "Upcoming laws on a timeline, scored for impact.",
+    "以時間線展示即將生效的法規，並評估影響程度。"
+  ],
+  [
+    "Update visual",
+    "更新可視化視圖"
+  ],
+  [
+    "Updating document",
+    "正在更新文檔"
+  ],
+  [
+    "Upload failed.",
+    "上傳失敗。"
+  ],
+  [
+    "Usage credit request",
+    "用量額度申請"
+  ],
+  [
+    "Usage limit increase request",
+    "使用限額提升申請"
+  ],
+  [
+    "Use Claude with your connectors",
+    "通過你的連接器使用 Claude"
+  ],
+  [
+    "Use the left and right arrow keys to move the toolbar",
+    "使用左右方向鍵移動工具欄"
+  ],
+  [
+    "Use the page",
+    "使用頁面"
+  ],
+  [
+    "Use this widget",
+    "使用此小組件"
+  ],
+  [
+    "Use your @microsoft.com or @anthropic.com address.",
+    "請使用你的 @microsoft.com 或 @anthropic.com 郵箱地址。"
+  ],
+  [
+    "Using Documents",
+    "正在使用文檔"
+  ],
+  [
+    "Using an app",
+    "正在使用應用"
+  ],
+  [
+    "Usually a minute or two",
+    "通常需要一兩分鐘"
+  ],
+  [
+    "Verify this account",
+    "驗證此賬號"
+  ],
+  [
+    "Verify this account (optional)",
+    "驗證此賬號（可選）"
+  ],
+  [
+    "Viewing file",
+    "正在查看檔案"
+  ],
+  [
+    "Voice calls",
+    "語音通話"
+  ],
+  [
+    "Voice cannot start on this page: the page does not allow its capture worklet.",
+    "無法在此頁面啟動語音：頁面不允許加載音頻採集工作模塊。"
+  ],
+  [
+    "Voice cannot start: its capture worklet file could not be loaded.",
+    "無法啟動語音：未能加載音頻採集工作模塊檔案。"
+  ],
+  [
+    "Warning review",
+    "警告複核"
+  ],
+  [
+    "We received your appeal",
+    "我們已收到你的申訴"
+  ],
+  [
+    "What a click on the page does",
+    "點擊頁面時的行為"
+  ],
+  [
+    "What goes on this whiteboard?",
+    "這塊白板要放些什麼內容？"
+  ],
+  [
+    "What should the slides cover?",
+    "這份幻燈片要涵蓋哪些內容？"
+  ],
+  [
+    "What should this chart show?",
+    "這張圖表要展示什麼？"
+  ],
+  [
+    "What should this doc be about?",
+    "這份文檔的主題是什麼？"
+  ],
+  [
+    "What should this sheet do?",
+    "這份電子表格要實現什麼用途？"
+  ],
+  [
+    "What should this video show?",
+    "這段視頻要展示什麼內容？"
+  ],
+  [
+    "What spreadsheet do you need?",
+    "你需要什麼樣的電子表格？"
+  ],
+  [
+    "What you wrote",
+    "你填寫的內容"
+  ],
+  [
+    "When the page hits an error",
+    "當頁面發生錯誤時"
+  ],
+  [
+    "Where do your numbers come from?",
+    "你的數據來自哪裡？"
+  ],
+  [
+    "Which best describes what happened?",
+    "以下哪項最符合實際情況？"
+  ],
+  [
+    "Which product is this about?",
+    "此次申請涉及哪個產品？"
+  ],
+  [
+    "Who billed what, at what rate, on which matter.",
+    "明細呈現各案件的計費人員、項目與費率。"
+  ],
+  [
+    "Who did what, and when, from your documents.",
+    "從你的文檔中提取事件人物、行為與時間線。"
+  ],
+  [
+    "Widget Context",
+    "小組件上下文"
+  ],
+  [
+    "Workflow ended before completion",
+    "工作流尚未完成即已結束"
+  ],
+  [
+    "Working in the chat",
+    "正在對話中處理"
+  ],
+  [
+    "Writing project file",
+    "正在寫入項目檔案"
+  ],
+  [
+    "You appear to be offline.",
+    "你似乎處於離線狀態。"
+  ],
+  [
+    "You do not have access to dictation.",
+    "你沒有語音聽寫功能的使用權限。"
+  ],
+  [
+    "You must keep protected health information out of Claude Science.",
+    "你不得在 Claude Science 中輸入受保護的健康信息（PHI）。"
+  ],
+  [
+    "Your admin already ended this share.",
+    "你的管理員已終止此共享。"
+  ],
+  [
+    "Your browser is out of date, which may be the cause. You can update it or use a different browser.",
+    "你的瀏覽器版本過舊，這可能是導致問題的原因。你可以更新瀏覽器或換用其他瀏覽器。"
+  ],
+  [
+    "Your claims beside the two most similar patents.",
+    "將你的權利要求與最相近的兩項專利並列比對。"
+  ],
+  [
+    "Your discount is saved. Sign in with your personal email, not your work email.",
+    "你的折扣已儲存。請使用個人郵箱（而非工作郵箱）登入。"
+  ],
+  [
+    "Your message",
+    "你的消息"
+  ],
+  [
+    "Your microphone is in use.",
+    "你的麥克風正在使用中。"
+  ],
+  [
+    "Your network restricts access to this account.",
+    "你的網絡限制了對該賬號的存取。"
+  ],
+  [
+    "\"A card with a \\u201CStart with a prompt\\u201D link is available\"",
+    "\"有一張帶「從提示詞開始」鏈接的卡片可用\""
+  ],
+  [
+    "\"A character here isn\\u2019t the one it looks like. Retype it.\"",
+    "\"此處某個字符與外觀不符（可能為易混淆字符），請重新輸入。\""
+  ],
+  [
+    "\"A proxy setting isn\\u2019t a valid URL, so automatic restarts are paused for this session. You can fix it in Environment variables or ask your admin, then send a message to try again.\"",
+    "\"代理設定不是有效的 URL，因此此會話的自動重啟已暫停。你可以在環境變量中修正該設定或聯繫管理員，然後發送消息重試。\""
+  ],
+  [
+    "\"A review can\\u2019t be requested right now. If you think this is wrong, email usersafety@anthropic.com.\"",
+    "\"當前無法申請複核。如認為存在異常，請發送郵件至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"A review request is on file, but this page can\\u2019t tell whether what you wrote was saved. To make sure it\\u2019s seen, email it to usersafety@anthropic.com.\"",
+    "\"系統已有你的複核申請記錄，但此頁面無法確認你填寫的內容是否已儲存。為確保內容被審閲，請將其發送至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"A review request was already open, so what you wrote isn\\u2019t part of it. To make sure it\\u2019s seen, email it to usersafety@anthropic.com.\"",
+    "\"此前已有正在處理中的複核申請，因此你剛填寫的內容未包含在內。為確保內容被審閲，請將其發送至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"API organizations can\\u2019t request a review here\"",
+    "\"API 組織無法在此處申請複核\""
+  ],
+  [
+    "\"Account verified. Keep the role until you\\u2019ve sent your request. You can delete it after.\"",
+    "\"賬號已驗證。請在提交申請前保留該角色，提交後即可刪除。\""
+  ],
+  [
+    "\"After careful review, we withdrew the warning. You can keep using Claude as usual, and you don\\u2019t need to do anything else.\"",
+    "\"經審慎複核，我們已撤銷該警告。你可以照常繼續使用 Claude，無需其他操作。\""
+  ],
+  [
+    "\"All my usage was within Anthropic\\u2019s terms\"",
+    "\"我的所有使用均符合 Anthropic 條款\""
+  ],
+  [
+    "\"All of my traffic is within Anthropic\\u2019s terms. It isn\\u2019t being resold or proxied without Anthropic\\u2019s express approval, passed through \\u201Ctransfer station\\u201D networks, or serving anyone outside Anthropic\\u2019s supported regions. That includes traffic from my own customers and end users.\"",
+    "\"我的所有流量均符合 Anthropic 條款：未經 Anthropic 明確批准，未進行轉售或代理，未經過「中轉站」網絡，也未向 Anthropic 支援地區以外的任何人提供服務，其中包括我自身客户及終端用户的流量。\""
+  ],
+  [
+    "\"Apply and Discard are on Claude\\u2019s card.\"",
+    "\"「應用」和「放棄」按鈕位於 Claude 的卡片上。\""
+  ],
+  [
+    "\"Artifacts aren\\u2019t available for your organization.\"",
+    "\"你的組織暫不可用 Artifacts。\""
+  ],
+  [
+    "\"Both IDs are in the Azure portal under the subscription\\u2019s overview.\"",
+    "\"兩個 ID 均可在 Azure 門户的訂閲概覽頁面中找到。\""
+  ],
+  [
+    "\"Claude Code can\\u2019t read a configuration file, so automatic restarts are paused for this session. Fix the file, then send a message to try again.\"",
+    "\"Claude Code 無法讀取某個配置檔案，因此此會話的自動重啟已暫停。請修復該檔案後發送消息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t check this session\\u2019s worktree, so automatic restarts are paused for this session. Send a message to try again.\"",
+    "\"Claude Code 無法檢查此會話的工作樹，因此此會話的自動重啟已暫停。請發送消息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t load your organization\\u2019s settings, so automatic restarts are paused for this session. You can check the network where this session runs or ask your admin, then send a message to try again.\"",
+    "\"Claude Code 無法加載你所在組織的設定，因此此會話的自動重啟已暫停。請檢查此會話運行環境的網絡或聯繫管理員，然後發送消息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t start where this session runs, so automatic restarts are paused for this session. Check the details for the cause, then send a message to try again.\"",
+    "\"Claude Code 無法在此會話的運行環境中啟動，因此自動重啟已暫停。請查看詳情瞭解原因，然後發送消息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t start with this account, so automatic restarts are paused for this session. You can sign in again or ask your admin, then send a message to try again.\"",
+    "\"Claude Code 無法使用此賬號啟動，因此此會話的自動重啟已暫停。你可以重新登入或聯繫管理員，然後發送消息重試。\""
+  ],
+  [
+    "\"Claude Code couldn\\u2019t use its temporary folder, so automatic restarts are paused for this session. Fix the folder shown in the details, then send a message to try again.\"",
+    "\"Claude Code 無法使用其臨時檔案夾，因此此會話的自動重啟已暫停。請修復詳情中顯示的檔案夾，然後發送消息重試。\""
+  ],
+  [
+    "\"Claude Science is not HIPAA eligible and isn\\u2019t covered under your Business Associate Agreement (BAA), including the files you add and the code Claude runs on Anthropic\\u2019s servers.\"",
+    "\"Claude Science 不符合 HIPAA 合規資格，也不在你的業務夥伴協議（BAA）覆蓋範圍內，包括你新增的檔案以及 Claude 在 Anthropic 伺服器上運行的代碼。\""
+  ],
+  [
+    "\"Claude can use its built-in browser tools on these sites without a permission prompt. Remove a site and Claude asks again the next time that site needs your approval. Claude can\\u2019t access some sites, even if you allow them. Your settings can\\u2019t change this.\"",
+    "\"Claude 無需權限提示即可在這些網站上使用內置瀏覽器工具。移除某個網站後，下次該網站需要授權時 Claude 會重新詢問你。即使你允許了某些網站，Claude 仍無法存取它們，你的設定無法更改此限制。\""
+  ],
+  [
+    "\"Claude couldn\\u2019t confirm this is the same machine as before. Trying again or sending a message starts Claude Code on whichever machine answers, with your messages. It may use your organization\\u2019s credentials.\"",
+    "\"Claude 無法確認這與之前是同一台設備。重試或發送消息將會在響應的設備上帶着你的消息啟動 Claude Code，且可能會使用你所在組織的憑據。\""
+  ],
+  [
+    "\"Claude couldn\\u2019t confirm this is the same machine as before. Trying again or sending a message starts Claude Code on whichever machine answers, with your messages. It may use your sign-in.\"",
+    "\"Claude 無法確認這與之前是同一台設備。重試或發送消息將會在響應的設備上帶着你的消息啟動 Claude Code，且可能會使用你的登入憑據。\""
+  ],
+  [
+    "\"Claude couldn\\u2019t confirm this is the same machine as before. Trying again or sending a message starts Claude Code on whichever machine answers, with your organization\\u2019s credentials and your messages.\"",
+    "\"Claude 無法確認這與之前是同一台設備。重試或發送消息將會在響應的設備上帶着你所在組織的憑據和你的消息啟動 Claude Code。\""
+  ],
+  [
+    "\"Claude couldn\\u2019t confirm this is the same machine as before. Trying again or sending a message starts Claude Code on whichever machine answers, with your sign-in and your messages.\"",
+    "\"Claude 無法確認這與之前是同一台設備。重試或發送消息將會在響應的設備上帶着你的登入憑據和你的消息啟動 Claude Code。\""
+  ],
+  [
+    "\"Claude is still working on this. Try again when it\\u2019s done.\"",
+    "\"Claude 仍在處理此事，請完成後再試。\""
+  ],
+  [
+    "\"Couldn\\u2019t check the role just now. If you\\u2019ve created it, send your request and it\\u2019ll be checked then.\"",
+    "\"剛才無法校驗該角色。如果你已創建完成，可直接提交申請，屆時系統會再進行校驗。\""
+  ],
+  [
+    "\"Couldn\\u2019t confirm that it was shared. Try again.\"",
+    "\"無法確認是否已共享，請重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t confirm the role. Changes can take a minute to propagate. Check that you created the stack unchanged, as an admin of this account.\"",
+    "\"無法確認該角色。更改可能需要一分鐘左右才能生效。請確認你以該賬號管理員身份原樣創建了堆棧。\""
+  ],
+  [
+    "\"Couldn\\u2019t find a warning, so this request was closed. To ask about it, email usersafety@anthropic.com.\"",
+    "\"未找到對應警告，因此此申請已關閉。如有疑問，請發送郵件至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"Couldn\\u2019t finish loading\"",
+    "\"未能完成加載\""
+  ],
+  [
+    "\"Couldn\\u2019t load the skill list\"",
+    "\"無法加載技能列表\""
+  ],
+  [
+    "\"Couldn\\u2019t load what\\u2019s needed to send the recording. Remove it to send your message without it.\"",
+    "\"無法加載發送錄製內容所需的組件，請移除錄製內容後發送消息。\""
+  ],
+  [
+    "\"Couldn\\u2019t prepare the recording. Remove it to send your message without it, or try again.\"",
+    "\"無法準備錄製內容。你可以將其移除後發送消息，或重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t prepare the recording. Try again or keep a longer stretch, or remove it to send your message without it.\"",
+    "\"無法準備錄製內容。請重試、保留更長的片段，或將其移除後發送消息。\""
+  ],
+  [
+    "\"Couldn\\u2019t prepare the recording. Update the desktop app and try again.\"",
+    "\"無法準備錄製內容，請更新桌面應用後重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t read who the plugin is shared with\"",
+    "\"無法讀取此插件的共享對象\""
+  ],
+  [
+    "\"Couldn\\u2019t start verification. Try again in a few minutes.\"",
+    "\"無法啟動驗證，請幾分鐘後再試。\""
+  ],
+  [
+    "\"Couldn\\u2019t stop that. Try again.\"",
+    "\"無法停止該操作，請重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t switch. Try again.\"",
+    "\"無法切換，請重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t turn off these questions. Stop voice mode, then try again.\"",
+    "\"無法關閉這些問題，請先退出語音模式後重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t turn off these questions. Try again in a moment.\"",
+    "\"無法關閉這些問題，請稍後重試。\""
+  ],
+  [
+    "\"Couldn\\u2019t upload the recording, so your message wasn\\u2019t sent. Try again.\"",
+    "\"無法上傳錄製內容，因此你的消息未發送，請重試。\""
+  ],
+  [
+    "\"Creating your copy\\u2026\"",
+    "\"正在創建你的副本…\""
+  ],
+  [
+    "\"Dictation couldn\\u2019t start. Try again.\"",
+    "\"無法啟動語音聽寫，請重試。\""
+  ],
+  [
+    "\"Domains this environment allows are not HIPAA eligible \\u2014 they aren\\u2019t covered under your Business Associate Agreement (BAA) with Anthropic.\"",
+    "\"此環境允許存取的域名不符合 HIPAA 合規資格——它們不在你與 Anthropic 簽署的業務夥伴協議（BAA）覆蓋範圍內。\""
+  ],
+  [
+    "\"Enter just the number, usually 15 digits. A number in another format isn\\u2019t kept, but your request is still sent.\"",
+    "\"請僅輸入數字（通常為 15 位）。其他格式的編號不會被保留，但你的申請仍會發出。\""
+  ],
+  [
+    "\"Export this doc as a file?\\u200E\"",
+    "\"將此文檔導出為檔案？\""
+  ],
+  [
+    "\"Export this tab as a Markdown file?\\u200E\"",
+    "\"將此標籤頁導出為 Markdown 檔案？\""
+  ],
+  [
+    "\"Export this tab as a PDF?\\u200E\"",
+    "\"將此標籤頁導出為 PDF？\""
+  ],
+  [
+    "\"Export this tab as a Word file?\\u200E\"",
+    "\"將此標籤頁導出為 Word 檔案？\""
+  ],
+  [
+    "\"Export this tab as a plain text file?\\u200E\"",
+    "\"將此標籤頁導出為純文本檔案？\""
+  ],
+  [
+    "\"Export this tab as an HTML file?\\u200E\"",
+    "\"將此標籤頁導出為 HTML 檔案？\""
+  ],
+  [
+    "\"GovCloud accounts and accounts AWS has suspended can\\u2019t be verified here.\"",
+    "\"GovCloud 賬號以及已被 AWS 暫停的賬號無法在此驗證。\""
+  ],
+  [
+    "\"Hosts you allow are not HIPAA eligible \\u2014 they aren\\u2019t covered under your Business Associate Agreement (BAA) with Anthropic.\"",
+    "\"你允許存取的主機不符合 HIPAA 合規資格——它們不在你與 Anthropic 簽署的業務夥伴協議（BAA）覆蓋範圍內。\""
+  ],
+  [
+    "\"I don\\u2019t know why access was restricted\"",
+    "\"我不清楚存取為何受到限制\""
+  ],
+  [
+    "\"I see why my usage was flagged, but it\\u2019s a mistake\"",
+    "\"我理解為何我的使用被標記，但這屬於誤判\""
+  ],
+  [
+    "\"I understand the terms, and the details of how I use Claude show it\\u2019s allowed.\"",
+    "\"我瞭解相關條款，而我使用 Claude 的具體細節可以證明其合規。\""
+  ],
+  [
+    "\"I\\u2019ve checked my systems and the terms and found nothing. Please tell me more about what you saw.\"",
+    "\"我已核查過自己的系統與相關條款，未發現問題。請提供更多你們檢測到的情況。\""
+  ],
+  [
+    "\"If the case isn\\u2019t resolved yet, it\\u2019s best to wait until it is before you send this request. An account that\\u2019s still compromised is likely to be misused and restricted again right away, which makes a later request harder to approve.\"",
+    "\"如果該工單尚未解決，最好等解決後再提交此申請。仍處於入侵狀態的賬號很可能會再次遭濫用並立即重新受限，從而使後續申訴更難獲批。\""
+  ],
+  [
+    "\"If there\\u2019s an AWS Support case about unauthorized access to this account, enter its number. Anthropic may share the number, and whether you say the case is resolved, with AWS so AWS can check the case.\"",
+    "\"如果存在關於此賬號未經授權存取的 AWS 支援工單，請輸入工單號。Anthropic 可能會將該工單號及你填寫的解決狀態共享給 AWS，以便 AWS 核查。\""
+  ],
+  [
+    "\"If you accept, the sender\\u2019s org will see your email address.\"",
+    "\"如果接受邀請，發送方所在的組織將看到你的電子郵箱地址。\""
+  ],
+  [
+    "\"If you or your organization got a warning from Anthropic\\u2019s Safeguards Team and you think it was a mistake, you can request a review.\"",
+    "\"如果你或你的組織收到了 Anthropic 安全保障團隊發出的警告並認為屬於誤判，可以在此申請複核。\""
+  ],
+  [
+    "\"It also links to a copy of Claude\\u2019s work for you here, which staff can open. That includes chats you handed off and anything Claude read from your connectors.\"",
+    "\"同時還會附帶一份 Claude 在此為你生成的工作副本，工作人員可打開查看，其中包括你轉交的對話以及 Claude 從你的連接器讀取的內容。\""
+  ],
+  [
+    "\"It\\u2019s in the queue for review. We\\u2019ll email you at the address you gave when there\\u2019s a decision.\"",
+    "\"你的申請已進入審核隊列。有審核結果時，我們會向你提供的郵箱發送郵件。\""
+  ],
+  [
+    "\"Microphone access is blocked. Allow it in your browser\\u2019s site settings.\"",
+    "\"麥克風存取已被阻止，請在瀏覽器的網站設定中允許存取。\""
+  ],
+  [
+    "\"My account was compromised and I\\u2019ve secured it\"",
+    "\"我的賬號曾遭入侵，現已完成安全加固\""
+  ],
+  [
+    "\"My usage may have broken Anthropic\\u2019s terms\"",
+    "\"我的使用方式可能違反了 Anthropic 條款\""
+  ],
+  [
+    "\"Not sure, or I don\\u2019t have a case\"",
+    "\"不確定，或我沒有工單號\""
+  ],
+  [
+    "\"Open this artifact\\u2019s link in your browser to accept.\"",
+    "\"請在瀏覽器中打開此 Artifact 的鏈接以接受邀請。\""
+  ],
+  [
+    "\"Opening your copy\\u2026\"",
+    "\"正在打開你的副本…\""
+  ],
+  [
+    "\"Paste a Gong API access key and secret. A Gong technical administrator can create them under Company settings \\u2192 Ecosystem \\u2192 API.\"",
+    "\"粘貼 Gong API 存取密鑰與 Secret。Gong 技術管理員可在「公司設定 → 生態系統 → API」中創建。\""
+  ],
+  [
+    "\"Paste a PagerDuty REST API key \\u2014 read-only is enough for triage.\"",
+    "\"粘貼 PagerDuty REST API 密鑰——僅做告警分診時只讀權限即可。\""
+  ],
+  [
+    "\"Received the session owner\\u2019s message\"",
+    "\"已收到會話所有者的消息\""
+  ],
+  [
+    "\"Request couldn\\u2019t be sent just now. Try again in a few minutes.\"",
+    "\"剛才無法發送申請，請幾分鐘後再試。\""
+  ],
+  [
+    "\"Request couldn\\u2019t be sent. This email address has reached today\\u2019s limit for requests. Try again tomorrow.\"",
+    "\"無法發送申請。此郵箱地址今日的申請次數已達上限，請明天再試。\""
+  ],
+  [
+    "\"Review requests aren\\u2019t available right now. What you wrote is still here. Try again later. To ask about a warning now, email usersafety@anthropic.com.\"",
+    "\"當前無法提交複核申請，你填寫的內容仍保留在頁面中，請稍後再試。如需立即諮詢警告事宜，請發送郵件至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"Security check wasn\\u2019t completed. Send your request again and finish the check if it appears.\"",
+    "\"未完成安全驗證。請重新提交申請，如出現驗證請完成。\""
+  ],
+  [
+    "\"Send transcripts of your calls with Claude to the artifact. The calls\\u2019 text and any pictures it shows Claude are also kept.\"",
+    "\"將你與 Claude 的通話文字記錄發送給此 Artifact。通話文本以及展示給 Claude 的任何圖片也會一併保留。\""
+  ],
+  [
+    "\"Someone else used Claude through my account and I haven\\u2019t fully locked it down yet, or I need help doing so.\"",
+    "\"他人曾通過我的賬號使用 Claude，我尚未完全加固，或需要協助處理。\""
+  ],
+  [
+    "\"Someone else used Claude through my account. I\\u2019ve changed the credentials and locked it down, and I understand Anthropic will restrict it again if the misuse comes back.\"",
+    "\"他人曾通過我的賬號使用 Claude。我已更改憑據並完成安全鎖定，且明白如果再次出現濫用，Anthropic 將重新限制該賬號。\""
+  ],
+  [
+    "\"That\\u2019s done, but your reply wasn\\u2019t posted. Reply to say so.\"",
+    "\"操作已完成，但你的回覆未能發出。請回復以告知對方。\""
+  ],
+  [
+    "\"The customer must first deploy a Claude model in Microsoft Foundry and accept the terms in each subscription. This lets Anthropic find the subscription and apply ZDR if approved. They don\\u2019t need to start using the model. List each subscription once, with any one of its deployments.\"",
+    "\"客户必須先在 Microsoft Foundry 中部署一個 Claude 模型，並在每個訂閲中接受條款，以便 Anthropic 查找到訂閲並在獲批後應用 ZDR。客户無需立即開始調用模型。每個訂閲僅需列出一次，並附任意一個部署名稱即可。\""
+  ],
+  [
+    "\"The page didn\\u2019t move there.\"",
+    "\"頁面未能跳轉到該位置。\""
+  ],
+  [
+    "\"The tool didn\\u2019t respond within 4 minutes.\"",
+    "\"工具在 4 分鐘內未響應。\""
+  ],
+  [
+    "\"There\\u2019s no need to send another request.\"",
+    "\"無需重複提交申請。\""
+  ],
+  [
+    "\"This can\\u2019t go live from here. Ask Claude to do it.\"",
+    "\"無法從此處直接發佈上線，請讓 Claude 代為操作。\""
+  ],
+  [
+    "\"This form isn\\u2019t available right now\"",
+    "\"此表單當前不可用\""
+  ],
+  [
+    "\"This model can\\u2019t work inside artifacts.\"",
+    "\"此模型無法在 Artifacts 內工作。\""
+  ],
+  [
+    "\"This organization is managed through your cloud provider, so a review can\\u2019t be requested here. To ask about it, email usersafety@anthropic.com.\"",
+    "\"此組織由你的雲服務商託管，無法在此處申請複核。如有疑問，請發送郵件至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"This page can\\u2019t show where this request stands. To ask about it, email usersafety@anthropic.com.\"",
+    "\"此頁面無法顯示該申請的當前進度。如有疑問，請發送郵件至 usersafety@anthropic.com。\""
+  ],
+  [
+    "\"This page isn\\u2019t available right now\"",
+    "\"此頁面當前不可用\""
+  ],
+  [
+    "\"This recording can\\u2019t be sent right now. Remove it to send your message without it.\"",
+    "\"當前無法發送此錄製內容，請將其移除後發送消息。\""
+  ],
+  [
+    "\"This recording can\\u2019t be sent. Remove it to send your message without it.\"",
+    "\"無法發送此錄製內容，請將其移除後發送消息。\""
+  ],
+  [
+    "\"This session is still running in the background, so automatic restarts are paused for this session. Stop it where it\\u2019s running, then send a message to try again.\"",
+    "\"此會話仍在後台運行，因此自動重啟已暫停。請在其運行處停止後再發送消息重試。\""
+  ],
+  [
+    "\"This session\\u2019s worktree didn\\u2019t pass a safety check, so automatic restarts are paused for this session. You can send a message to try again, or start a new session.\"",
+    "\"此會話的工作樹未通過安全檢查，因此自動重啟已暫停。你可以發送消息重試，或開啟新會話。\""
+  ],
+  [
+    "\"This template isn\\u2019t available here.\"",
+    "\"此模板在此處不可用。\""
+  ],
+  [
+    "\"To ask about a different account, switch to it first. Switching reloads this page and clears what you\\u2019ve written.\"",
+    "\"如需諮詢其他賬號，請先切換賬號。切換會重新加載此頁面並清空你已填寫的內容。\""
+  ],
+  [
+    "\"Toolbar hidden. Bring it back from the menu next to the artifact\\u2019s name.\"",
+    "\"工具欄已隱藏。可通過 Artifact 名稱旁的菜單重新顯示。\""
+  ],
+  [
+    "\"Up and Down arrows move through the page\\u2019s parts\"",
+    "\"使用上下方向鍵在頁面的各個部分間移動\""
+  ],
+  [
+    "\"Up next \\u00B7 queue is full\"",
+    "\"即將執行 · 隊列已滿\""
+  ],
+  [
+    "\"Use this form if your Azure subscription\\u2019s access to Claude models was restricted and you\\u2019d like us to take another look.\"",
+    "\"如果你的 Azure 訂閲對 Claude 模型的存取受到限制並希望我們重新審核，請使用此表單。\""
+  ],
+  [
+    "\"Use this form if your organization\\u2019s access to Claude Models on Google Cloud, including Vertex AI, was restricted and you\\u2019d like us to take another look.\"",
+    "\"如果你的組織對 Google Cloud（包括 Vertex AI）上 Claude 模型的存取受到限制並希望我們重新審核，請使用此表單。\""
+  ],
+  [
+    "\"Use this form if your organization\\u2019s access to Claude through Amazon Bedrock or Claude Platform on AWS was restricted and you\\u2019d like us to take another look.\"",
+    "\"如果你的組織通過 Amazon Bedrock 或 AWS 上的 Claude 平台存取 Claude 受到限制並希望我們重新審核，請使用此表單。\""
+  ],
+  [
+    "\"Verification couldn\\u2019t be confirmed. Verify the account again.\"",
+    "\"無法確認驗證結果，請重新驗證該賬號。\""
+  ],
+  [
+    "\"Verification isn\\u2019t available right now. You can send your request without it.\"",
+    "\"當前無法進行驗證，你可以跳過驗證直接提交申請。\""
+  ],
+  [
+    "\"Verify this account before you send. If you aren\\u2019t an admin of it, ask one to send this request.\"",
+    "\"提交前請先驗證此賬號。如果你不是該賬號管理員，請讓管理員代為提交申請。\""
+  ],
+  [
+    "\"We won\\u2019t send a confirmation email, because this address has reached today\\u2019s limit.\"",
+    "\"由於此郵箱地址今日已達發信上限，我們將不再發送確認郵件。\""
+  ],
+  [
+    "\"What\\u2019s the exact error message, and when did it start?\"",
+    "\"具體的報錯信息是什麼？從何時開始出現？\""
+  ],
+  [
+    "\"You allowed Claude to use this artifact\\u2019s own tools.\"",
+    "\"你已允許 Claude 使用此 Artifact 自帶的工具。\""
+  ],
+  [
+    "\"You asked for access. If an owner invites you, you\\u2019ll get an email.\"",
+    "\"你已申請存取權限。若所有者邀請了你，你將收到一封電子郵件。\""
+  ],
+  [
+    "\"You can\\u2019t share with everyone at once. Invite people by email instead.\"",
+    "\"無法一次性共享給所有人，請改用電子郵件逐一邀請。\""
+  ],
+  [
+    "\"You reported an invitation to this artifact, so you can\\u2019t request access.\"",
+    "\"你已舉報過此 Artifact 的邀請，因此無法申請存取權限。\""
+  ],
+  [
+    "\"You\\u2019ll be asked each time.\\u200E\"",
+    "\"每次操作都會詢問你。\""
+  ],
+  [
+    "\"You\\u2019ll get an email about each subscription. Keep each response ID in case you contact support.\"",
+    "\"每個訂閲的結果都會通過電子郵件通知你。請保留每個響應 ID，以備聯繫支援團隊時使用。\""
+  ],
+  [
+    "\"Your current network can\\u2019t access this organization.\"",
+    "\"你當前的網絡無法存取此組織。\""
+  ],
+  [
+    "\"Your device\\u2019s software is out of date, which may be the cause. You can install a software update if one is available, or use a different device.\"",
+    "\"你的設備系統版本過舊，這可能是導致問題的原因。如果有可用更新，請先安裝系統更新，或換用其他設備。\""
+  ],
+  [
+    "\"Your recording can\\u2019t be sent right now. Try again in a moment.\"",
+    "\"你的錄製內容暫時無法發送，請稍後重試。\""
+  ],
+  [
+    "\"Your request was filed, but your written details weren\\u2019t saved. To share them, email usersafety@anthropic.com.\"",
+    "\"你的申請已提交，但你填寫的詳細説明未能儲存。如需補充，請發送郵件至 usersafety@anthropic.com。\""
   ]
 ]

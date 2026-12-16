@@ -339,6 +339,20 @@ namespace ClaudeZh
                 Values.Add(value);
             }
         }
+
+        public bool Remove(string key)
+        {
+            int idx;
+            if (!_index.TryGetValue(key, out idx)) return false;
+            Keys.RemoveAt(idx);
+            Values.RemoveAt(idx);
+            _index.Remove(key);
+            for (int i = idx; i < Keys.Count; i++)
+            {
+                _index[Keys[i]] = i;
+            }
+            return true;
+        }
     }
 
     public static class FastJson
@@ -1457,6 +1471,8 @@ namespace ClaudeZh
         public int TotalJsFiles;
         public int RegisterChanged;
         public int RegisterAlready;
+        public int IndexHtmlWhitelistChanged;
+        public bool IndexHtmlCatalogsPatched;
         public int HardcodedFiles;
         public int HardcodedReplacements;
         public string SlashStatus;
@@ -1464,13 +1480,19 @@ namespace ClaudeZh
         public string SlashWarning;
         public int DisplayNamesPatched;
         public int DisplayNamesAlready;
+        public int StaticLocaleTablesPatched;
+        public int StaticLocaleTablesAlready;
+        public int StandaloneHtmlTitlesPatched;
         public int MergedLocaleEntries;
+        public bool SkippedEnUsMerge;
         public string MergeWarning;
         public bool DynamicInstalled;
         public bool FrameShellInstalled;
         public int FrameShellTotalKeys;
         public int FrameShellTranslatedKeys;
         public bool FrameShellHtmlChanged;
+        public bool FrameShellFilesManifestUpdated;
+        public int FrameShellFilesManifestRehashed;
         public int ModifiedExistingEntries;
         public int UpsertedEntries;
         public int ReusedUnchangedEntries;
@@ -1496,12 +1518,20 @@ namespace ClaudeZh
         public string SkipError;
         public bool NeedsWrite;
         public int MergedCount;
+        public bool SkippedEnUsMerge;
         public bool AddLocaleEntry;
+        public bool UpdateLocaleEntry;
+        public int MainProcessActivationPatches;
+        public int MainProcessStaticPatches;
+        public int NativeConsentPatches;
         public bool FrameShellInstalled;
         public int FrameShellTotalKeys;
         public int FrameShellTranslatedKeys;
         public bool FrameShellHtmlChanged;
         public bool FrameShellManifestUpdated;
+        public int FrameTypesPatchedCount;
+        public int FrameTypesTotalKeys;
+        public int FrameTypesTranslatedKeys;
         public int ExpectedEntryCount;
         internal JsonObject Header;
         internal long OldDataStart;
@@ -1514,12 +1544,20 @@ namespace ClaudeZh
     public sealed class DesktopShellPatchResult
     {
         public int MergedCount;
+        public bool SkippedEnUsMerge;
         public bool AddedLocale;
+        public bool UpdatedLocale;
+        public int MainProcessActivationPatches;
+        public int MainProcessStaticPatches;
+        public int NativeConsentPatches;
         public bool FrameShellInstalled;
         public int FrameShellTotalKeys;
         public int FrameShellTranslatedKeys;
         public bool FrameShellHtmlChanged;
         public bool FrameShellManifestUpdated;
+        public int FrameTypesPatchedCount;
+        public int FrameTypesTotalKeys;
+        public int FrameTypesTranslatedKeys;
         public string NewHeaderHash;
     }
 
@@ -2079,10 +2117,47 @@ namespace ClaudeZh
         private static readonly Regex FrameShellCatalogsAttrRegex = new Regex(
             "(\\bdata-catalogs\\s*=\\s*)([\"'])([^\"']*)\\2",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex IndexHtmlI18nCatalogsMetaRegex = new Regex(
+            "<meta\\b[^>]*\\bname\\s*=\\s*([\"'])i18n-catalogs\\1[^>]*>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex IndexHtmlI18nCatalogsAttrRegex = new Regex(
+            "(\\bdata-i18n-catalogs\\s*=\\s*)([\"'])([^\"']*)\\2",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // 19.x 静态语言显示名表（cv 11 语核心表与 Yr 45 语扩展表）
+        private static readonly Regex StaticLocaleCoreTableRegex = new Regex(
+            "(\"id-ID\":\\{name:\"Indonesian \\(Indonesia\\)\",localName:\"Indonesia \\(Indonesia\\)\"\\})(?:,\"zh-(?:CN|TW|HK)\":\\{name:\"[^\"]*\",localName:\"[^\"]*\"\\})*(\\})",
+            RegexOptions.Compiled);
+        private static readonly Regex StaticLocaleExtendedTableRegex = new Regex(
+            "(\"zh-Hant\":\\{name:\"Chinese \\(Traditional\\)\",localName:\"(?:\\\\u4E2D\\\\u6587\\\\uFF08\\\\u7E41\\\\u9AD4\\\\uFF09|中文（繁體）)\"\\})(?:,\"zh-(?:CN|TW|HK)\":\\{name:\"[^\"]*\",localName:\"[^\"]*\"\\})*(\\})",
+            RegexOptions.Compiled);
+        private const string StaticLocaleZhEntries = ",\"zh-CN\":{name:\"Chinese (Simplified)\",localName:\"简体中文\"},\"zh-TW\":{name:\"Chinese (Traditional, Taiwan)\",localName:\"繁體中文（台灣）\"},\"zh-HK\":{name:\"Chinese (Traditional, Hong Kong)\",localName:\"繁體中文（香港）\"}";
+
+        // 19.x app.asar 主进程三处语言激活锚点（全部基于语言字面量与稳定结构，不硬编码构建哈希文件名）
+        private static readonly Regex AppGatedMessagesRegex = new Regex(
+            "(\"en-US\\.de-DE\\.fr-FR\\.ko-KR\\.ja-JP\\.es-419\\.es-ES\\.it-IT\\.hi-IN\\.pt-BR\\.id-ID\\.[^\"]*?\\.zh-Hans\\.zh-Hant)((?:\\.zh-(?:CN|TW|HK))*)(\"\\.split\\(\"\\.\"\\))",
+            RegexOptions.Compiled);
+        private static readonly Regex AppBootstrapLocaleFallbackRegex = new Regex(
+            "(featureFlagsOrgUuid:[A-Za-z0-9_$]+\\.orgUuid,locale:([A-Za-z0-9_$]+)\\?\\.locale\\?\\?)(?:null|\"(?:zh-(?:CN|TW|HK))\")(,growthbook:\\{features:)",
+            RegexOptions.Compiled);
+        private static readonly Regex AppSystemLocaleMapRegex = new Regex(
+            "(\\{en:\"en-US\",de:\"de-DE\",fr:\"fr-FR\",ko:\"ko-KR\",ja:\"ja-JP\",\"es-419\":\"es-419\",es:\"es-ES\",it:\"it-IT\",hi:\"hi-IN\",pt:\"pt-BR\",id:\"id-ID\")(?:,zh:\"zh-(?:CN|TW|HK)\")?(\\})",
+            RegexOptions.Compiled);
+
+        // 19.x Design / Slides 制品编辑器切片加载锚点
+        private static readonly Regex AppifactCataloguesTemplateRegex = new Regex(
+            "(<template\\b[^>]*\\bid\\s*=\\s*([\"'])appifact-catalogues\\2[^>]*>)([\\s\\S]*?)(</template>)",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex AppifactCataloguesZhScriptRegex = new Regex(
+            "<script\\b[^>]*\\bsrc\\s*=\\s*[\"']artifact-type/i18n/zh-(?:CN|TW|HK)\\.js[\"'][^>]*>\\s*</script>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex AppifactLangArrayRegex = new Regex(
+            "\\[\"de-DE\",\"es-419\",\"es-ES\",\"fr-FR\",\"hi-IN\",\"id-ID\",\"it-IT\",\"ja-JP\",\"ko-KR\",\"pt-BR\"(?:,\"zh-(?:CN|TW|HK)\")*\\]",
+            RegexOptions.Compiled);
 
         private static Dictionary<string, string> GetFrameShellFallbackMap(string lang)
         {
-            Dictionary<string, string> map = new Dictionary<string, string>(6, StringComparer.Ordinal);
+            Dictionary<string, string> map = new Dictionary<string, string>(24, StringComparer.Ordinal);
             if (string.Equals(lang, "zh-TW", StringComparison.Ordinal))
             {
                 map["+AjSatu6Iu"] = "{count, plural, one {允許 # 項權限} other {允許 # 項權限}}";
@@ -2091,6 +2166,21 @@ namespace ClaudeZh
                 map["ZtLZM0wAa4"] = "找不到相符的連接器";
                 map["phwbaFrIn9"] = "僅供讀取";
                 map["piImN8Yj4m"] = "此用量將計入你的使用量上限。";
+                map["ESGGdCzpFr"] = "包含之後受邀的訪客。";
+                map["JALmXV2vGl"] = "永不";
+                map["bZKPsC9hoa"] = "{days, plural, other {# 天後}}";
+                map["pP3ugdc+X2"] = "公開連結與訪客存取截止時間";
+                map["+hOLZCqT55"] = "分享鏈接後，{org} 中的任何人均可查看。";
+                map["1xXIL6XxmF"] = "要將此內容傳送給某人嗎？";
+                map["26QxW0kwPn"] = "你已無法存取此 Artifact";
+                map["6IWAN1NiDl"] = "公開鏈接僅限查看。如需指定誰可以查看或編輯，請邀請成員。";
+                map["8VDvfhe4uS"] = "公開鏈接僅可查看。邀請他人即可讓他們評論和編輯。";
+                map["L5wDQQpNfI"] = "它位於你已不再屬於的賬戶中。如果你遷移了該賬戶的資料，請在你的 Artifacts 中查詢副本。";
+                map["Zpn8L4Eljb"] = "與檔案不同，鏈接始終顯示最新版本。";
+                map["fPFHtQlLed"] = "{value}，{label}";
+                map["gWxw4ecF4q"] = "共享鏈接將允許 {org} 中的任何人查看和評論。";
+                map["jaOytQhtBm"] = "未列出";
+                map["pmWhLc4F+o"] = "涵蓋它之後傳送的任何資料，即使此 Artifact 已更新。可在此 Artifact 的“權限”中撤銷。";
             }
             else if (string.Equals(lang, "zh-HK", StringComparison.Ordinal))
             {
@@ -2100,6 +2190,21 @@ namespace ClaudeZh
                 map["ZtLZM0wAa4"] = "找不到相符的連接器";
                 map["phwbaFrIn9"] = "只可讀取";
                 map["piImN8Yj4m"] = "此用量會計入你的使用量上限。";
+                map["ESGGdCzpFr"] = "包含之後受邀的訪客。";
+                map["JALmXV2vGl"] = "永不";
+                map["bZKPsC9hoa"] = "{days, plural, other {# 天後}}";
+                map["pP3ugdc+X2"] = "公開連結與訪客存取截止時間";
+                map["+hOLZCqT55"] = "分享鏈接後，{org} 中的任何人均可查看。";
+                map["1xXIL6XxmF"] = "要將此內容發送給某人嗎？";
+                map["26QxW0kwPn"] = "你已無法存取此 Artifact";
+                map["6IWAN1NiDl"] = "公開鏈接僅限查看。如需指定誰可以查看或編輯，請邀請成員。";
+                map["8VDvfhe4uS"] = "公開鏈接僅可查看。邀請他人即可讓他們評論和編輯。";
+                map["L5wDQQpNfI"] = "它位於你已不再屬於的賬户中。如果你遷移了該賬户的數據，請在你的 Artifacts 中查找副本。";
+                map["Zpn8L4Eljb"] = "與檔案不同，鏈接始終顯示最新版本。";
+                map["fPFHtQlLed"] = "{value}，{label}";
+                map["gWxw4ecF4q"] = "共享鏈接將允許 {org} 中的任何人查看和評論。";
+                map["jaOytQhtBm"] = "未列出";
+                map["pmWhLc4F+o"] = "涵蓋它之後發送的任何數據，即使此 Artifact 已更新。可在此 Artifact 的“權限”中撤銷。";
             }
             else
             {
@@ -2109,6 +2214,21 @@ namespace ClaudeZh
                 map["ZtLZM0wAa4"] = "未找到匹配的连接器";
                 map["phwbaFrIn9"] = "仅可读取";
                 map["piImN8Yj4m"] = "此用量会计入你的使用限额。";
+                map["ESGGdCzpFr"] = "包含之后受邀的访客。";
+                map["JALmXV2vGl"] = "永不";
+                map["bZKPsC9hoa"] = "{days, plural, other {# 天后}}";
+                map["pP3ugdc+X2"] = "公开链接与访客访问截止时间";
+                map["+hOLZCqT55"] = "分享链接后，{org} 中的任何人均可查看。";
+                map["1xXIL6XxmF"] = "要将此内容发送给某人吗？";
+                map["26QxW0kwPn"] = "你已无法访问此 Artifact";
+                map["6IWAN1NiDl"] = "公开链接仅限查看。如需指定谁可以查看或编辑，请邀请成员。";
+                map["8VDvfhe4uS"] = "公开链接仅可查看。邀请他人即可让他们评论和编辑。";
+                map["L5wDQQpNfI"] = "它位于你已不再属于的账户中。如果你迁移了该账户的数据，请在你的 Artifacts 中查找副本。";
+                map["Zpn8L4Eljb"] = "与文件不同，链接始终显示最新版本。";
+                map["fPFHtQlLed"] = "{value}，{label}";
+                map["gWxw4ecF4q"] = "共享链接将允许 {org} 中的任何人查看和评论。";
+                map["jaOytQhtBm"] = "未列出";
+                map["pmWhLc4F+o"] = "涵盖它之后发送的任何数据，即使此 Artifact 已更新。可在此 Artifact 的“权限”中撤销。";
             }
             return map;
         }
@@ -2160,11 +2280,50 @@ namespace ClaudeZh
             return firstNonZh ?? firstAny;
         }
 
+        private static string PickReferenceFrameTypeFileName(JsonObject dirFiles)
+        {
+            if (dirFiles == null) return null;
+            string[] preferred = new string[] { "en-US.js", "de-DE.js", "fr-FR.js", "ja-JP.js" };
+            for (int p = 0; p < preferred.Length; p++)
+            {
+                JsonObject cand = dirFiles.GetOrNull(preferred[p]) as JsonObject;
+                if (cand != null && !cand.ContainsKey("files") && !cand.ContainsKey("link") && !IsUnpacked(cand))
+                {
+                    return preferred[p];
+                }
+            }
+            string firstNonZh = null;
+            for (int i = 0; i < dirFiles.Keys.Count; i++)
+            {
+                string name = dirFiles.Keys[i];
+                if (!name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.StartsWith("zh-", StringComparison.OrdinalIgnoreCase)) continue;
+                JsonObject ch = dirFiles.Values[i] as JsonObject;
+                if (ch == null || ch.ContainsKey("files") || ch.ContainsKey("link") || IsUnpacked(ch)) continue;
+                if (firstNonZh == null || string.CompareOrdinal(name, firstNonZh) < 0) firstNonZh = name;
+            }
+            return firstNonZh;
+        }
+
         public static string BuildFrameShellCatalogJson(
             string referenceJsonText,
             string frontendPackJsonText,
             string lang,
             string enUsFallbackJsonText,
+            out int totalKeys,
+            out int translatedKeys)
+        {
+            return BuildFrameShellCatalogJson(
+                referenceJsonText, frontendPackJsonText, lang, enUsFallbackJsonText, false,
+                out totalKeys, out translatedKeys);
+        }
+
+        public static string BuildFrameShellCatalogJson(
+            string referenceJsonText,
+            string frontendPackJsonText,
+            string lang,
+            string enUsFallbackJsonText,
+            bool referenceIsEnglish,
             out int totalKeys,
             out int translatedKeys)
         {
@@ -2208,15 +2367,558 @@ namespace ClaudeZh
                 {
                     projected.Set(key, ev);
                 }
-                else
+                else if (referenceIsEnglish && refVal is string)
                 {
                     projected.Set(key, refVal);
                 }
+                // 严禁把非英文参考切片（如 de-DE.json 的德语原文）写入中文切片；
+                // 未命中键跳过后由前端 FormatJS 自动安全回退至源码内联英文 defaultMessage。
             }
 
             totalKeys = total;
             translatedKeys = translated;
             return FastJson.Serialize(projected, referenceJsonText.Length + 4096);
+        }
+
+        public static string BuildFrameTypeCatalogJson(
+            string referenceJsonText,
+            string frameTypesPackJsonText,
+            out int totalKeys,
+            out int translatedKeys)
+        {
+            JsonObject refObj = FastJson.Parse(referenceJsonText) as JsonObject;
+            JsonObject packObj = FastJson.Parse(frameTypesPackJsonText) as JsonObject;
+            if (refObj == null || packObj == null)
+                throw new InvalidOperationException("制品编辑器参考切片或词库 JSON 结构无效");
+
+            JsonObject projected = new JsonObject(refObj.Count);
+            int total = 0;
+            int translated = 0;
+            for (int i = 0; i < refObj.Keys.Count; i++)
+            {
+                string key = refObj.Keys[i];
+                total++;
+                object pv;
+                string pStr;
+                if (packObj.TryGet(key, out pv) && (pStr = pv as string) != null && pStr.Length > 0)
+                {
+                    projected.Set(key, pStr);
+                    translated++;
+                }
+            }
+            totalKeys = total;
+            translatedKeys = translated;
+            return FastJson.Serialize(projected, referenceJsonText.Length + 4096);
+        }
+
+        public static string PatchAppifactIndexHtml(string htmlText, string artifactType, string lang)
+        {
+            if (string.IsNullOrEmpty(htmlText) || string.IsNullOrEmpty(lang)) return htmlText;
+            string cur = htmlText;
+
+            // 仅当 <template id="appifact-catalogues"> 与 10 语数组同时存在时同步追加，保持索引严格一一对应
+            if (AppifactCataloguesTemplateRegex.IsMatch(cur) && AppifactLangArrayRegex.IsMatch(cur))
+            {
+                string scriptTag = "<script src=\"artifact-type/i18n/" + lang + ".js\" data-frame-by-hash></script>";
+                cur = AppifactCataloguesTemplateRegex.Replace(cur, delegate(Match m)
+                {
+                    string body = AppifactCataloguesZhScriptRegex.Replace(m.Groups[3].Value, "");
+                    return m.Groups[1].Value + body + scriptTag + m.Groups[4].Value;
+                }, 1);
+
+                string targetArr = "[\"de-DE\",\"es-419\",\"es-ES\",\"fr-FR\",\"hi-IN\",\"id-ID\",\"it-IT\",\"ja-JP\",\"ko-KR\",\"pt-BR\",\"" + lang + "\"]";
+                cur = AppifactLangArrayRegex.Replace(cur, targetArr);
+            }
+
+            // 顺带幂等汉化静态加载提示与标题（三语可原地互切）
+            if (string.Equals(artifactType, "design", StringComparison.OrdinalIgnoreCase))
+            {
+                string loadingText = string.Equals(lang, "zh-CN", StringComparison.Ordinal) ? "正在加载…" : "正在載入…";
+                cur = Regex.Replace(
+                    cur,
+                    "(style=\"[^\"]*\">)(?:Loading…|正在加载…|正在載入…)(</p>)",
+                    "$1" + loadingText + "$2");
+            }
+            else if (string.Equals(artifactType, "slides", StringComparison.OrdinalIgnoreCase))
+            {
+                string slidesTitle = string.Equals(lang, "zh-CN", StringComparison.Ordinal) ? "幻灯片" : "簡報";
+                cur = Regex.Replace(
+                    cur,
+                    "<title>(?:Slides|幻灯片|簡報)</title>",
+                    "<title>" + slidesTitle + "</title>");
+            }
+            return cur;
+        }
+
+        public static byte[] PatchAppifactThumbnailJson(byte[] thumbBytes, string lang)
+        {
+            if (thumbBytes == null || thumbBytes.Length == 0 || string.IsNullOrEmpty(lang)) return thumbBytes;
+            try
+            {
+                JsonObject obj = FastJson.Parse(Encoding.UTF8.GetString(thumbBytes)) as JsonObject;
+                if (obj == null) return thumbBytes;
+                List<object> omits = obj.GetOrNull("captureOmits") as List<object>;
+                if (omits == null) return thumbBytes;
+
+                string targetEntry = "artifact-type/i18n/" + lang + ".js";
+                List<object> cleaned = new List<object>(omits.Count + 1);
+                for (int i = 0; i < omits.Count; i++)
+                {
+                    string s = omits[i] as string;
+                    if (s != null &&
+                        (string.Equals(s, "artifact-type/i18n/zh-CN.js", StringComparison.Ordinal) ||
+                         string.Equals(s, "artifact-type/i18n/zh-TW.js", StringComparison.Ordinal) ||
+                         string.Equals(s, "artifact-type/i18n/zh-HK.js", StringComparison.Ordinal)))
+                    {
+                        continue;
+                    }
+                    cleaned.Add(omits[i]);
+                }
+                cleaned.Add(targetEntry);
+                obj.Set("captureOmits", cleaned);
+                return FastJson.SerializeToUtf8Bytes(obj, thumbBytes.Length + 64);
+            }
+            catch
+            {
+                return thumbBytes;
+            }
+        }
+
+        public static string PatchIndexHtmlI18n(
+            string htmlText,
+            string lang,
+            string baseLanguageList,
+            string languageListPattern,
+            string baseHash12,
+            string dynamicHash12,
+            out int whitelistChanged,
+            out bool catalogsChanged)
+        {
+            whitelistChanged = 0;
+            catalogsChanged = false;
+            if (string.IsNullOrEmpty(htmlText) || string.IsNullOrEmpty(lang)) return htmlText;
+
+            string cur = htmlText;
+            string langAnchorNeedle = "\"en-US\",\"de-DE\",\"fr-FR\",\"ko-KR\",\"ja-JP\"";
+            if (cur.IndexOf(langAnchorNeedle, StringComparison.Ordinal) >= 0)
+            {
+                Regex langRegex = new Regex(languageListPattern);
+                string langReplacement = baseLanguageList + ",\"" + lang + "\"]";
+                int localChanged = 0;
+                cur = langRegex.Replace(cur, delegate(Match m)
+                {
+                    if (!string.Equals(m.Value, langReplacement, StringComparison.Ordinal)) localChanged++;
+                    return langReplacement;
+                });
+                whitelistChanged = localChanged;
+            }
+
+            if (!string.IsNullOrEmpty(baseHash12) && IndexHtmlI18nCatalogsMetaRegex.IsMatch(cur))
+            {
+                string entryToken = !string.IsNullOrEmpty(dynamicHash12)
+                    ? (lang + ":" + baseHash12 + "." + dynamicHash12)
+                    : (lang + ":" + baseHash12);
+                string beforeMeta = cur;
+                cur = IndexHtmlI18nCatalogsMetaRegex.Replace(cur, delegate(Match metaMatch)
+                {
+                    string tag = metaMatch.Value;
+                    tag = IndexHtmlI18nCatalogsAttrRegex.Replace(tag, delegate(Match m)
+                    {
+                        string[] rawParts = m.Groups[3].Value.Split(',');
+                        List<string> items = new List<string>(rawParts.Length + 1);
+                        for (int i = 0; i < rawParts.Length; i++)
+                        {
+                            string p = rawParts[i].Trim();
+                            if (string.IsNullOrEmpty(p)) continue;
+                            int colon = p.IndexOf(':');
+                            string code = colon > 0 ? p.Substring(0, colon) : p;
+                            if (IsZhLocaleCode(code)) continue;
+                            items.Add(p);
+                        }
+                        items.Add(entryToken);
+                        return m.Groups[1].Value + m.Groups[2].Value + string.Join(",", items.ToArray()) + m.Groups[2].Value;
+                    }, 1);
+                    return tag;
+                }, 1);
+                catalogsChanged = !string.Equals(beforeMeta, cur, StringComparison.Ordinal);
+            }
+
+            return cur;
+        }
+
+        public static string UnpatchIndexHtmlI18n(string htmlText, string baseLanguageList, string languageListPattern)
+        {
+            if (string.IsNullOrEmpty(htmlText)) return htmlText;
+            string cur = htmlText;
+            Regex langRegex = new Regex(languageListPattern);
+            cur = langRegex.Replace(cur, baseLanguageList + "]");
+            if (IndexHtmlI18nCatalogsMetaRegex.IsMatch(cur))
+            {
+                cur = IndexHtmlI18nCatalogsMetaRegex.Replace(cur, delegate(Match metaMatch)
+                {
+                    return IndexHtmlI18nCatalogsAttrRegex.Replace(metaMatch.Value, delegate(Match m)
+                    {
+                        string[] rawParts = m.Groups[3].Value.Split(',');
+                        List<string> items = new List<string>(rawParts.Length);
+                        for (int i = 0; i < rawParts.Length; i++)
+                        {
+                            string p = rawParts[i].Trim();
+                            if (string.IsNullOrEmpty(p)) continue;
+                            int colon = p.IndexOf(':');
+                            string code = colon > 0 ? p.Substring(0, colon) : p;
+                            if (IsZhLocaleCode(code)) continue;
+                            items.Add(p);
+                        }
+                        return m.Groups[1].Value + m.Groups[2].Value + string.Join(",", items.ToArray()) + m.Groups[2].Value;
+                    }, 1);
+                }, 1);
+            }
+            return cur;
+        }
+
+        public static string PatchStaticLocaleTables(string text, out bool matched, out bool changed)
+        {
+            matched = false;
+            changed = false;
+            if (string.IsNullOrEmpty(text)) return text;
+
+            string cur = text;
+            if (cur.IndexOf("Indonesian (Indonesia)", StringComparison.Ordinal) >= 0 && StaticLocaleCoreTableRegex.IsMatch(cur))
+            {
+                matched = true;
+                cur = StaticLocaleCoreTableRegex.Replace(cur, "$1" + StaticLocaleZhEntries + "$2");
+            }
+            if (cur.IndexOf("Chinese (Traditional)", StringComparison.Ordinal) >= 0 && StaticLocaleExtendedTableRegex.IsMatch(cur))
+            {
+                matched = true;
+                cur = StaticLocaleExtendedTableRegex.Replace(cur, "$1" + StaticLocaleZhEntries + "$2");
+            }
+            changed = !string.Equals(cur, text, StringComparison.Ordinal);
+            return cur;
+        }
+
+        public static string PatchIonStandaloneHtmlTitle(string fileName, string htmlText, string lang)
+        {
+            if (string.IsNullOrEmpty(htmlText) || string.IsNullOrEmpty(fileName)) return htmlText;
+            if (string.Equals(fileName, "frame-connect.html", StringComparison.OrdinalIgnoreCase))
+            {
+                string title = string.Equals(lang, "zh-TW", StringComparison.Ordinal) ? "連線"
+                    : (string.Equals(lang, "zh-HK", StringComparison.Ordinal) ? "連接" : "连接");
+                return Regex.Replace(htmlText, "<title>(?:Connect|连接|連線|連接)</title>", "<title>" + title + "</title>");
+            }
+            if (string.Equals(fileName, "frame-manage.html", StringComparison.OrdinalIgnoreCase))
+            {
+                string title = string.Equals(lang, "zh-TW", StringComparison.Ordinal) ? "共用"
+                    : (string.Equals(lang, "zh-HK", StringComparison.Ordinal) ? "分享" : "共享");
+                return Regex.Replace(htmlText, "<title>(?:Share|共享|共用|分享)</title>", "<title>" + title + "</title>");
+            }
+            return htmlText;
+        }
+
+        public static byte[] MergeDynamicCatalogBytes(byte[] enUsBytes, byte[] localizedBytes)
+        {
+            if (enUsBytes == null || enUsBytes.Length == 0) return localizedBytes ?? new byte[0];
+            if (localizedBytes == null || localizedBytes.Length == 0) return enUsBytes;
+            try
+            {
+                JsonObject baseObj = FastJson.Parse(Encoding.UTF8.GetString(enUsBytes)) as JsonObject;
+                JsonObject locObj = FastJson.Parse(Encoding.UTF8.GetString(localizedBytes)) as JsonObject;
+                if (baseObj == null || locObj == null) return localizedBytes;
+                for (int i = 0; i < baseObj.Keys.Count; i++)
+                {
+                    string k = baseObj.Keys[i];
+                    object lv;
+                    if (locObj.TryGet(k, out lv) && lv is string)
+                    {
+                        baseObj.Set(k, lv);
+                    }
+                }
+                return FastJson.SerializeToUtf8Bytes(baseObj, localizedBytes.Length + 512);
+            }
+            catch
+            {
+                return localizedBytes;
+            }
+        }
+
+        public static byte[] SyncFrameShellFilesManifestBytes(
+            byte[] manifestBytes,
+            Dictionary<string, byte[]> updatedFilesMap,
+            out int rehashedCount)
+        {
+            rehashedCount = 0;
+            if (manifestBytes == null || manifestBytes.Length == 0 || updatedFilesMap == null || updatedFilesMap.Count == 0)
+                return manifestBytes;
+            JsonObject obj = FastJson.Parse(Encoding.UTF8.GetString(manifestBytes)) as JsonObject;
+            if (obj == null) return manifestBytes;
+
+            for (int i = 0; i < obj.Keys.Count; i++)
+            {
+                string rawKey = obj.Keys[i];
+                string rel = rawKey.StartsWith("/", StringComparison.Ordinal) ? rawKey.Substring(1) : rawKey;
+                byte[] newBytes;
+                if (!updatedFilesMap.TryGetValue(rel, out newBytes) || newBytes == null) continue;
+                string newSha = Sha256Hex(newBytes);
+                string oldSha = obj.Values[i] as string;
+                if (!string.Equals(oldSha, newSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    obj.Set(rawKey, newSha);
+                    rehashedCount++;
+                }
+            }
+            if (rehashedCount == 0) return manifestBytes;
+            return FastJson.SerializeToUtf8Bytes(obj, manifestBytes.Length + 128);
+        }
+
+        public static string PatchMainProcessBuildJs(
+            string text,
+            string lang,
+            out bool activationHit,
+            out int activationChanges,
+            out int staticChanges)
+        {
+            activationHit = false;
+            activationChanges = 0;
+            staticChanges = 0;
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(lang)) return text;
+
+            string cur = text;
+
+            // PATCH-APP-1：解除 gatedMessagesFor 43 语白名单跨进程死锁
+            if (cur.IndexOf("zh-Hans.zh-Hant", StringComparison.Ordinal) >= 0 && AppGatedMessagesRegex.IsMatch(cur))
+            {
+                activationHit = true;
+                string next = AppGatedMessagesRegex.Replace(cur, "$1.zh-CN.zh-TW.zh-HK$3");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; activationChanges++; }
+            }
+
+            // PATCH-APP-2：u5o() 3P 引导默认语言兜底（保留用户切回英文能力，切语重跑原地更新）
+            if (cur.IndexOf("featureFlagsOrgUuid:", StringComparison.Ordinal) >= 0 && AppBootstrapLocaleFallbackRegex.IsMatch(cur))
+            {
+                string next = AppBootstrapLocaleFallbackRegex.Replace(cur, "$1\"" + lang + "\"$3");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; activationChanges++; }
+            }
+
+            // PATCH-APP-3：主进程系统语言映射表 qMe 追加中文映射
+            if (cur.IndexOf("id:\"id-ID\"", StringComparison.Ordinal) >= 0 && AppSystemLocaleMapRegex.IsMatch(cur))
+            {
+                activationHit = true;
+                string next = AppSystemLocaleMapRegex.Replace(cur, "$1,zh:\"" + lang + "\"$2");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; activationChanges++; }
+            }
+
+            // 审慎 tier_1 纯静态唯一锚点（严守红线：零压缩变量耦合、零 ${...} 动态模板）
+            bool isCn = string.Equals(lang, "zh-CN", StringComparison.Ordinal);
+            bool isTw = string.Equals(lang, "zh-TW", StringComparison.Ordinal);
+
+            if (cur.IndexOf("accelerator:\"CmdOrCtrl+Shift+W\"", StringComparison.Ordinal) >= 0)
+            {
+                string winLabel = isCn ? "窗口" : "視窗";
+                string fsLabel = isCn ? "全屏" : "全螢幕";
+                string next = Regex.Replace(
+                    cur,
+                    "(\\[\\{label:\")(?:Window|窗口|視窗)(\",submenu:\\[\\{role:\"close\"\\},\\{role:\"close\",accelerator:\"CmdOrCtrl\\+Shift\\+W\"\\},\\{label:\")(?:Full Screen|全屏|全螢幕)(\",accelerator:\"F11\")",
+                    "$1" + winLabel + "$2" + fsLabel + "$3");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; staticChanges++; }
+            }
+
+            if (cur.IndexOf("Folder access request", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("文件夹访问请求", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("資料夾存取要求", StringComparison.Ordinal) >= 0)
+            {
+                string folderTitle = isCn ? "文件夹访问请求" : "資料夾存取要求";
+                string folderSingle = isCn ? "允许 Claude 访问此文件夹？" : "允許 Claude 存取此資料夾？";
+                string next = Regex.Replace(
+                    cur,
+                    "(title:\")(?:Folder access request|文件夹访问请求|資料夾存取要求)(\",message:([A-Za-z0-9_$]+\\.length===1\\?\"))(?:Allow Claude to access this folder\\?|允许 Claude 访问此文件夹？|允許 Claude 存取此資料夾？)(\":)",
+                    "$1" + folderTitle + "$2" + folderSingle + "$4");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; staticChanges++; }
+            }
+
+            if (cur.IndexOf("File Access Request", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("文件访问请求", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("檔案存取要求", StringComparison.Ordinal) >= 0)
+            {
+                string fileTitle = isCn ? "文件访问请求" : "檔案存取要求";
+                string next = Regex.Replace(
+                    cur,
+                    "(title:\")(?:File Access Request|文件访问请求|檔案存取要求)(\",message:`)",
+                    "$1" + fileTitle + "$2");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; staticChanges++; }
+            }
+
+            if (cur.IndexOf("workspace disk is nearly full", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("工作区磁盘空间即将耗尽", StringComparison.Ordinal) >= 0 ||
+                cur.IndexOf("工作區磁碟空間即將耗盡", StringComparison.Ordinal) >= 0)
+            {
+                string diskTitle = isCn ? "Claude 工作区磁盘空间即将耗尽" : "Claude 工作區磁碟空間即將耗盡";
+                string next = Regex.Replace(
+                    cur,
+                    "(title:\")(?:Claude\\\\u2019s workspace disk is nearly full|Claude 工作区磁盘空间即将耗尽|Claude 工作區磁碟空間即將耗盡)(\")",
+                    "$1" + diskTitle + "$2");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; staticChanges++; }
+            }
+
+            if (cur.IndexOf("dialog.showErrorBox(", StringComparison.Ordinal) >= 0)
+            {
+                string launchFail = isCn ? "Claude Desktop 启动失败" : "Claude Desktop 啟動失敗";
+                string jsErr = isCn ? "主进程发生 JavaScript 错误" : (isTw ? "主程序發生 JavaScript 錯誤" : "主進程發生 JavaScript 錯誤");
+                string next = Regex.Replace(
+                    cur,
+                    "(dialog\\.showErrorBox\\(\")(?:Claude Desktop failed to launch|Claude Desktop 启动失败|Claude Desktop 啟動失敗)(\")",
+                    "$1" + launchFail + "$2");
+                next = Regex.Replace(
+                    next,
+                    "(dialog\\.showErrorBox\\(\")(?:A JavaScript error occurred in the main process|主进程发生 JavaScript 错误|主程序發生 JavaScript 錯誤|主進程發生 JavaScript 錯誤)(\")",
+                    "$1" + jsErr + "$2");
+                if (!string.Equals(next, cur, StringComparison.Ordinal)) { cur = next; staticChanges++; }
+            }
+
+            return cur;
+        }
+
+        private static string ReplaceExactAlternation(string text, string prefix, string suffix, string[] variants, string target)
+        {
+            StringBuilder pat = new StringBuilder();
+            if (!string.IsNullOrEmpty(prefix)) pat.Append(Regex.Escape(prefix));
+            pat.Append("(?:");
+            for (int i = 0; i < variants.Length; i++)
+            {
+                if (i > 0) pat.Append('|');
+                pat.Append(Regex.Escape(variants[i]));
+            }
+            pat.Append(")");
+            if (!string.IsNullOrEmpty(suffix)) pat.Append(Regex.Escape(suffix));
+            return Regex.Replace(text, pat.ToString(), (prefix ?? "") + target + (suffix ?? ""));
+        }
+
+        public static string PatchLocalExecConsentHtml(string htmlText, string lang)
+        {
+            if (string.IsNullOrEmpty(htmlText)) return htmlText;
+            bool isCn = string.Equals(lang, "zh-CN", StringComparison.Ordinal);
+            bool isTw = string.Equals(lang, "zh-TW", StringComparison.Ordinal);
+            string warnZh = isCn
+                ? "断开连接会清除此设备上已存储的该连接器凭据。"
+                : (isTw ? "中斷連線會清除此裝置上已儲存的該連接器憑證。" : "中斷連接會清除此裝置上已儲存的該連接器憑證。");
+            string cur = Regex.Replace(
+                htmlText,
+                "(>)Disconnecting clears the stored credentials for this connector on\\s+this device\\.(</span>)",
+                "$1" + warnZh + "$2");
+            cur = ReplaceExactAlternation(
+                cur, ">", "</span>",
+                new string[] {
+                    "断开连接会清除此设备上已存储的该连接器凭据。",
+                    "中斷連線會清除此裝置上已儲存的該連接器憑證。",
+                    "中斷連接會清除此裝置上已儲存的該連接器憑證。"
+                },
+                warnZh);
+            cur = ReplaceExactAlternation(
+                cur, "id=\"cancel\" type=\"button\">", "</button>",
+                new string[] { "Cancel", "取消" },
+                "取消");
+            return cur;
+        }
+
+        public static string PatchLocalExecConsentJs(string jsText, string lang)
+        {
+            if (string.IsNullOrEmpty(jsText)) return jsText;
+            bool isCn = string.Equals(lang, "zh-CN", StringComparison.Ordinal);
+            bool isTw = string.Equals(lang, "zh-TW", StringComparison.Ordinal);
+            string cur = jsText;
+
+            // 仅替换纯静态字面量（绝不触碰任何含 ${...} 的动态模板字符串）
+            cur = ReplaceExactAlternation(cur, "desc:\"", "\"", new string[] {
+                "Claude will stop using this connector until you connect again.",
+                "在重新连接前，Claude 将停止使用此连接器。",
+                "在重新連線前，Claude 將停止使用此連接器。",
+                "在重新連接前，Claude 將停止使用此連接器。"
+            }, isCn ? "在重新连接前，Claude 将停止使用此连接器。" : (isTw ? "在重新連線前，Claude 將停止使用此連接器。" : "在重新連接前，Claude 將停止使用此連接器。"));
+
+            cur = ReplaceExactAlternation(cur, "primaryLabel:\"", "\",secondaryLabel:", new string[] {
+                "Disconnect", "断开连接", "中斷連線", "中斷連接"
+            }, isCn ? "断开连接" : (isTw ? "中斷連線" : "中斷連接"));
+
+            cur = ReplaceExactAlternation(cur, "desc:\"", "\"", new string[] {
+                "Actions your organization allows will run when requested in chat. Actions marked as needing approval will ask in the conversation before running. Cancelling stops further prompts for this connector for a few minutes \u2014 reconnect it in Settings to reset sooner.",
+                "Actions your organization allows will run when requested in chat. Actions marked as needing approval will ask in the conversation before running. Cancelling stops further prompts for this connector for a few minutes \\u2014 reconnect it in Settings to reset sooner.",
+                "对话中请求时，你所在组织允许的操作将自动运行；标记为需批准的操作会在运行前于对话中询问。取消后数分钟内不会再为此连接器弹出提示——如需立即恢复，请在设置中重新连接。",
+                "對話中請求時，你所在組織允許的操作將自動執行；標記為需核准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連線。",
+                "對話中請求時，你所在組織允許的操作將自動執行；標記為需批准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連接。"
+            }, isCn
+                ? "对话中请求时，你所在组织允许的操作将自动运行；标记为需批准的操作会在运行前于对话中询问。取消后数分钟内不会再为此连接器弹出提示——如需立即恢复，请在设置中重新连接。"
+                : (isTw
+                    ? "對話中請求時，你所在組織允許的操作將自動執行；標記為需核准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連線。"
+                    : "對話中請求時，你所在組織允許的操作將自動執行；標記為需批准的操作會在執行前於對話中詢問。取消後數分鐘內不會再為此連接器彈出提示——如需立即重設，請在設定中重新連接。"));
+
+            cur = ReplaceExactAlternation(cur, "desc:\"", "\"", new string[] {
+                "Your organization set up this connector. You may be asked to sign in.",
+                "你的组织配置了此连接器，你可能需要登录。",
+                "你的組織設定了此連接器，你可能需要登入。"
+            }, isCn ? "你的组织配置了此连接器，你可能需要登录。" : "你的組織設定了此連接器，你可能需要登入。");
+
+            cur = ReplaceExactAlternation(cur, "primaryLabel:\"", "\",secondaryLabel:", new string[] {
+                "Connect", "连接", "連線", "連接"
+            }, isCn ? "连接" : (isTw ? "連線" : "連接"));
+
+            cur = ReplaceExactAlternation(cur, "title:\"", "\"", new string[] {
+                "Open this site to sign in?",
+                "打开此网站以登录？",
+                "開啟此網站以登入？"
+            }, isCn ? "打开此网站以登录？" : "開啟此網站以登入？");
+
+            cur = ReplaceExactAlternation(cur, "primaryLabel:\"", "\",secondaryLabel:", new string[] {
+                "Open", "打开", "開啟"
+            }, isCn ? "打开" : "開啟");
+
+            cur = ReplaceExactAlternation(cur, "?\"", "\":`", new string[] {
+                "They can use your files. If you didn't upload or change this plugin, don't allow it.",
+                "它们可以访问你的文件。如果你没有上传或修改过此插件，请勿允许。",
+                "它們可以存取你的檔案。如果你沒有上傳或修改過此外掛程式，請勿允許。",
+                "它們可以存取你的檔案。如果你沒有上載或修改過此插件，請勿允許。"
+            }, isCn
+                ? "它们可以访问你的文件。如果你没有上传或修改过此插件，请勿允许。"
+                : (isTw
+                    ? "它們可以存取你的檔案。如果你沒有上傳或修改過此外掛程式，請勿允許。"
+                    : "它們可以存取你的檔案。如果你沒有上載或修改過此插件，請勿允許。"));
+
+            cur = ReplaceExactAlternation(cur, "title:\"", "\"", new string[] {
+                "Apply settings from your organization?",
+                "应用来自你所在组织的设置？",
+                "套用來自你所在組織的設定？"
+            }, isCn ? "应用来自你所在组织的设置？" : "套用來自你所在組織的設定？");
+
+            cur = ReplaceExactAlternation(cur, "primaryLabel:\"", "\",secondaryLabel:", new string[] {
+                "Allow", "允许", "允許"
+            }, isCn ? "允许" : "允許");
+
+            cur = ReplaceExactAlternation(cur, "secondaryLabel:\"", "\"", new string[] {
+                "Cancel", "取消"
+            }, "取消");
+
+            cur = ReplaceExactAlternation(cur, "secondaryLabel:\"", "\"", new string[] {
+                "Don't allow", "不允许", "不允許"
+            }, isCn ? "不允许" : "不允許");
+
+            cur = ReplaceExactAlternation(cur, "secondaryLabel:\"", "\"", new string[] {
+                "Quit", "退出", "結束"
+            }, isCn ? "退出" : "結束");
+
+            cur = ReplaceExactAlternation(cur, ".textContent=\"", "\"", new string[] {
+                "Only allow these if you trust your organization's IT and expect them to be configured. If you quit, none of your organization's settings are applied and Claude asks again the next time it opens.",
+                "仅在你信任组织的 IT 部门并预期配置这些项时才允许。如果退出，将不会应用任何组织设置，下次打开 Claude 时会再次询问。",
+                "僅在你信任組織的 IT 部門並預期設定這些項目時才允許。如果結束，將不會套用任何組織設定，下次開啟 Claude 時會再次詢問。"
+            }, isCn
+                ? "仅在你信任组织的 IT 部门并预期配置这些项时才允许。如果退出，将不会应用任何组织设置，下次打开 Claude 时会再次询问。"
+                : "僅在你信任組織的 IT 部門並預期設定這些項目時才允許。如果結束，將不會套用任何組織設定，下次開啟 Claude 時會再次詢問。");
+
+            return cur;
+        }
+
+        public static string PatchFileViewerHtml(string htmlText, string lang)
+        {
+            if (string.IsNullOrEmpty(htmlText)) return htmlText;
+            string title = string.Equals(lang, "zh-CN", StringComparison.Ordinal) ? "预览" : "預覽";
+            return Regex.Replace(htmlText, "<title>(?:Preview|预览|預覽)</title>", "<title>" + title + "</title>");
         }
 
         public static string PatchFrameShellHtml(string htmlText, string lang, string catalogHash8)
@@ -2321,6 +3023,11 @@ namespace ClaudeZh
         public static string ComputeShortSha256Hex(byte[] bytes)
         {
             return Sha256Hex(bytes).Substring(0, 8);
+        }
+
+        public static string ComputeShortSha256Hex12(byte[] bytes)
+        {
+            return Sha256Hex(bytes).Substring(0, 12);
         }
 
         private sealed class UnchangedSpan
@@ -2456,6 +3163,8 @@ namespace ClaudeZh
             int hardcodedReplacements = 0;
             int displayNamesPatched = 0;
             int displayNamesAlready = 0;
+            int staticLocalePatched = 0;
+            int staticLocaleAlready = 0;
             object slashLock = new object();
             object mapLock = new object();
             List<KeyValuePair<JsItem, string[]>> slashCandidates = new List<KeyValuePair<JsItem, string[]>>();
@@ -2560,7 +3269,7 @@ namespace ClaudeZh
                                 return ws;
                             }
 
-                            // 步骤 4：Patch-LanguageDisplayNames（语言显示名拦截）
+                            // 步骤 4：Patch-LanguageDisplayNames（Intl.DisplayNames 拦截 + 19.x 静态语言名表 cv/Yr 注入）
                             if (cur.IndexOf("Intl.DisplayNames", StringComparison.Ordinal) >= 0 ||
                                 cur.IndexOf("__claudeZhLabelPatch", StringComparison.Ordinal) >= 0)
                             {
@@ -2572,6 +3281,25 @@ namespace ClaudeZh
                                 {
                                     cur = cur + DisplayNamePatchIife;
                                     Interlocked.Increment(ref displayNamesPatched);
+                                }
+                            }
+                            if (cur.IndexOf("Indonesian (Indonesia)", StringComparison.Ordinal) >= 0 ||
+                                cur.IndexOf("Chinese (Traditional)", StringComparison.Ordinal) >= 0)
+                            {
+                                bool stMatched;
+                                bool stChanged;
+                                string afterStatic = PatchStaticLocaleTables(cur, out stMatched, out stChanged);
+                                if (stMatched)
+                                {
+                                    if (stChanged)
+                                    {
+                                        cur = afterStatic;
+                                        Interlocked.Increment(ref staticLocalePatched);
+                                    }
+                                    else
+                                    {
+                                        Interlocked.Increment(ref staticLocaleAlready);
+                                    }
                                 }
                             }
 
@@ -2649,26 +3377,71 @@ namespace ClaudeZh
                     }
                 }
 
-                // 写入 3 类中文词库与覆盖合并 i18n/en-US.json
+                // 写入 3 类中文词库（dynamic 按原版 en-US 底表合并防缺键）
                 byte[] frontendPackBytes = File.ReadAllBytes(frontendPackPath);
                 byte[] statsigPackBytes = File.ReadAllBytes(statsigPackPath);
                 upsertMap["i18n/" + lang + ".json"] = frontendPackBytes;
                 upsertMap["i18n/statsig/" + lang + ".json"] = statsigPackBytes;
 
+                byte[] dynamicBytes = null;
                 JsonObject dynamicEnNode = FindNode(root, "i18n/dynamic/en-US.json");
                 if (dynamicEnNode != null && !dynamicEnNode.ContainsKey("files") && !dynamicEnNode.ContainsKey("link") && !IsUnpacked(dynamicEnNode))
                 {
-                    byte[] dynamicBytes;
+                    byte[] dynamicEnBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, dynamicEnNode, "i18n/dynamic/en-US.json");
                     if (!string.IsNullOrEmpty(localizedDynamicPath) && File.Exists(localizedDynamicPath))
                     {
-                        dynamicBytes = File.ReadAllBytes(localizedDynamicPath);
+                        byte[] localizedDynamicBytes = File.ReadAllBytes(localizedDynamicPath);
+                        dynamicBytes = MergeDynamicCatalogBytes(dynamicEnBytes, localizedDynamicBytes);
                     }
                     else
                     {
-                        dynamicBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, dynamicEnNode, "i18n/dynamic/en-US.json");
+                        dynamicBytes = dynamicEnBytes;
                     }
                     upsertMap["i18n/dynamic/" + lang + ".json"] = dynamicBytes;
                     result.DynamicInstalled = true;
+                }
+
+                // 修补入口页 index.html（2 处白名单数组 + <meta name="i18n-catalogs"> 12+12 位短哈希索引）
+                bool isV19Native = false;
+                JsonObject indexHtmlNode = FindNode(root, "index.html");
+                if (indexHtmlNode != null && !indexHtmlNode.ContainsKey("files") && !indexHtmlNode.ContainsKey("link") && !IsUnpacked(indexHtmlNode))
+                {
+                    byte[] origIndexHtmlBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, indexHtmlNode, "index.html");
+                    string origIndexHtml = Encoding.UTF8.GetString(origIndexHtmlBytes);
+                    isV19Native = origIndexHtml.IndexOf("i18n-catalogs", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string baseHash12 = ComputeShortSha256Hex12(frontendPackBytes);
+                    string dynHash12 = dynamicBytes != null ? ComputeShortSha256Hex12(dynamicBytes) : null;
+                    int idxWlChanged;
+                    bool idxCatChanged;
+                    string patchedIndexHtml = PatchIndexHtmlI18n(
+                        origIndexHtml, lang, baseLanguageList, languageListPattern,
+                        baseHash12, dynHash12, out idxWlChanged, out idxCatChanged);
+                    result.IndexHtmlWhitelistChanged = idxWlChanged;
+                    result.IndexHtmlCatalogsPatched = idxCatChanged;
+                    byte[] patchedIndexHtmlBytes = Utf8NoBom.GetBytes(patchedIndexHtml);
+                    if (!BytesEqual(origIndexHtmlBytes, patchedIndexHtmlBytes))
+                    {
+                        upsertMap["index.html"] = patchedIndexHtmlBytes;
+                        modifiedExistingSet.Add("index.html");
+                    }
+                }
+
+                // 修补独立 HTML 壳层纯静态页面标题（frame-connect.html / frame-manage.html）
+                string[] standaloneHtmlNames = new string[] { "frame-connect.html", "frame-manage.html" };
+                for (int sh = 0; sh < standaloneHtmlNames.Length; sh++)
+                {
+                    string shName = standaloneHtmlNames[sh];
+                    JsonObject shNode = FindNode(root, shName);
+                    if (shNode == null || shNode.ContainsKey("files") || shNode.ContainsKey("link") || IsUnpacked(shNode)) continue;
+                    byte[] origShBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, shNode, shName);
+                    string patchedSh = PatchIonStandaloneHtmlTitle(shName, Encoding.UTF8.GetString(origShBytes), lang);
+                    byte[] patchedShBytes = Utf8NoBom.GetBytes(patchedSh);
+                    if (!BytesEqual(origShBytes, patchedShBytes))
+                    {
+                        upsertMap[shName] = patchedShBytes;
+                        modifiedExistingSet.Add(shName);
+                        result.StandaloneHtmlTitlesPatched++;
+                    }
                 }
 
                 JsonObject enUsNode = FindNode(root, "i18n/en-US.json");
@@ -2680,12 +3453,21 @@ namespace ClaudeZh
                     {
                         byte[] enUsBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, enUsNode, "i18n/en-US.json");
                         origEnUsText = Encoding.UTF8.GetString(enUsBytes);
-                        LocaleMergeResult merged = LocaleMerger.Merge(origEnUsText, overrideText);
-                        result.MergedLocaleEntries = merged.Changed;
-                        if (merged.Changed > 0)
+                        if (isV19Native)
                         {
-                            upsertMap["i18n/en-US.json"] = Utf8NoBom.GetBytes(merged.Json);
-                            modifiedExistingSet.Add("i18n/en-US.json");
+                            // 19.x 已通过主进程激活与 index.html 索引原生直启 <Lang>，保持 en-US.json 干净
+                            // 允许用户在设置中随时切回纯英文并避免 ~5.8MB 归档膨胀。
+                            result.SkippedEnUsMerge = true;
+                        }
+                        else
+                        {
+                            LocaleMergeResult merged = LocaleMerger.Merge(origEnUsText, overrideText);
+                            result.MergedLocaleEntries = merged.Changed;
+                            if (merged.Changed > 0)
+                            {
+                                upsertMap["i18n/en-US.json"] = Utf8NoBom.GetBytes(merged.Json);
+                                modifiedExistingSet.Add("i18n/en-US.json");
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -2706,6 +3488,7 @@ namespace ClaudeZh
                     {
                         JsonObject refNode = fsDirFiles.GetOrNull(refName) as JsonObject;
                         byte[] refBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, refNode, "i18n/frame-shell/" + refName);
+                        bool refIsEnglish = string.Equals(refName, "en-US.json", StringComparison.OrdinalIgnoreCase);
                         int fsTotal;
                         int fsTranslated;
                         string sliceJson = BuildFrameShellCatalogJson(
@@ -2713,6 +3496,7 @@ namespace ClaudeZh
                             overrideText,
                             lang,
                             origEnUsText,
+                            refIsEnglish,
                             out fsTotal,
                             out fsTranslated);
                         byte[] sliceBytes = Utf8NoBom.GetBytes(sliceJson);
@@ -2747,6 +3531,22 @@ namespace ClaudeZh
                         result.FrameShellTranslatedKeys = fsTranslated;
                     }
                 }
+
+                // 同步更新根目录 frame-shell.files.json 中被硬编码替换改写脚本的 SHA-256 哈希
+                JsonObject fsFilesManifestNode = FindNode(root, "frame-shell.files.json");
+                if (fsFilesManifestNode != null && !fsFilesManifestNode.ContainsKey("files") && !fsFilesManifestNode.ContainsKey("link") && !IsUnpacked(fsFilesManifestNode))
+                {
+                    byte[] origFsManifestBytes = ReadEntryFromStream(srcFs, origDataStart, origFileLength, fsFilesManifestNode, "frame-shell.files.json");
+                    int rehashedCount;
+                    byte[] updatedFsManifestBytes = SyncFrameShellFilesManifestBytes(origFsManifestBytes, upsertMap, out rehashedCount);
+                    if (rehashedCount > 0 && !BytesEqual(origFsManifestBytes, updatedFsManifestBytes))
+                    {
+                        upsertMap["frame-shell.files.json"] = updatedFsManifestBytes;
+                        modifiedExistingSet.Add("frame-shell.files.json");
+                        result.FrameShellFilesManifestUpdated = true;
+                        result.FrameShellFilesManifestRehashed = rehashedCount;
+                    }
+                }
             }
 
             result.RegisterChanged = regChanged;
@@ -2755,6 +3555,8 @@ namespace ClaudeZh
             result.HardcodedReplacements = hardcodedReplacements;
             result.DisplayNamesPatched = displayNamesPatched;
             result.DisplayNamesAlready = displayNamesAlready;
+            result.StaticLocaleTablesPatched = staticLocalePatched;
+            result.StaticLocaleTablesAlready = staticLocaleAlready;
             result.ModifiedExistingEntries = modifiedExistingSet.Count;
             result.UpsertedEntries = upsertMap.Count;
 
@@ -2915,7 +3717,7 @@ namespace ClaudeZh
 
         public static DesktopShellPatchPlan PrepareDesktopShellPatch(string asarPath, string desktopPackPath, string lang)
         {
-            return PrepareDesktopShellPatch(asarPath, desktopPackPath, lang, null, null);
+            return PrepareDesktopShellPatch(asarPath, desktopPackPath, lang, null, null, null);
         }
 
         public static DesktopShellPatchPlan PrepareDesktopShellPatch(
@@ -2924,6 +3726,17 @@ namespace ClaudeZh
             string lang,
             string frontendPackPath,
             string enUsFallbackJson)
+        {
+            return PrepareDesktopShellPatch(asarPath, desktopPackPath, lang, frontendPackPath, enUsFallbackJson, null);
+        }
+
+        public static DesktopShellPatchPlan PrepareDesktopShellPatch(
+            string asarPath,
+            string desktopPackPath,
+            string lang,
+            string frontendPackPath,
+            string enUsFallbackJson,
+            string frameTypesPackPath)
         {
             DesktopShellPatchPlan plan = new DesktopShellPatchPlan
             {
@@ -2953,18 +3766,115 @@ namespace ClaudeZh
 
             byte[] desktopBytes = File.ReadAllBytes(desktopPackPath);
             int addedExtraEntries = 0;
+            bool anyMainActivationHit = false;
             using (FileStream fs = File.Open(asarPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
+                // 1. 动态扫描 .vite/build/*.js 应用 19.x 主进程三处语言激活补丁 + 安全静态 tier_1 锚点
+                JsonObject buildDirNode = FindNode(root, ".vite/build");
+                if (buildDirNode != null && buildDirNode.ContainsKey("files"))
+                {
+                    JsonObject buildFiles = buildDirNode.GetOrNull("files") as JsonObject;
+                    for (int i = 0; i < buildFiles.Keys.Count; i++)
+                    {
+                        string name = buildFiles.Keys[i];
+                        if (!name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) continue;
+                        JsonObject child = buildFiles.Values[i] as JsonObject;
+                        if (child == null || child.ContainsKey("files") || child.ContainsKey("link") || IsUnpacked(child)) continue;
+                        string rel = ".vite/build/" + name;
+                        byte[] origJsBytes = ReadEntryFromStream(fs, dataStart, fileLength, child, rel);
+                        string origJs = Encoding.UTF8.GetString(origJsBytes);
+                        bool actHit;
+                        int actChg;
+                        int stChg;
+                        string patchedJs = PatchMainProcessBuildJs(origJs, lang, out actHit, out actChg, out stChg);
+                        if (actHit) anyMainActivationHit = true;
+                        plan.MainProcessActivationPatches += actChg;
+                        plan.MainProcessStaticPatches += stChg;
+                        if (!string.Equals(origJs, patchedJs, StringComparison.Ordinal))
+                        {
+                            plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                            {
+                                RelPath = rel,
+                                Bytes = Utf8NoBom.GetBytes(patchedJs),
+                                IsNewEntry = false
+                            });
+                        }
+                    }
+                }
+
+                // 2. 独立原生授权弹窗（local_exec_consent）与预览窗口（file_viewer）纯静态三语汉化
+                JsonObject consentHtmlNode = FindNode(root, ".vite/renderer/local_exec_consent/localExecConsent.html");
+                if (consentHtmlNode != null && !consentHtmlNode.ContainsKey("files") && !consentHtmlNode.ContainsKey("link") && !IsUnpacked(consentHtmlNode))
+                {
+                    string rel = ".vite/renderer/local_exec_consent/localExecConsent.html";
+                    byte[] origBytes = ReadEntryFromStream(fs, dataStart, fileLength, consentHtmlNode, rel);
+                    string patched = PatchLocalExecConsentHtml(Encoding.UTF8.GetString(origBytes), lang);
+                    byte[] patchedBytes = Utf8NoBom.GetBytes(patched);
+                    if (!BytesEqual(origBytes, patchedBytes))
+                    {
+                        plan.ExtraUpserts.Add(new DesktopExtraUpsert { RelPath = rel, Bytes = patchedBytes, IsNewEntry = false });
+                        plan.NativeConsentPatches++;
+                    }
+                }
+                JsonObject consentAssetsNode = FindNode(root, ".vite/renderer/local_exec_consent/assets");
+                if (consentAssetsNode != null && consentAssetsNode.ContainsKey("files"))
+                {
+                    JsonObject caFiles = consentAssetsNode.GetOrNull("files") as JsonObject;
+                    for (int i = 0; i < caFiles.Keys.Count; i++)
+                    {
+                        string name = caFiles.Keys[i];
+                        if (!name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) continue;
+                        JsonObject child = caFiles.Values[i] as JsonObject;
+                        if (child == null || child.ContainsKey("files") || child.ContainsKey("link") || IsUnpacked(child)) continue;
+                        string rel = ".vite/renderer/local_exec_consent/assets/" + name;
+                        byte[] origBytes = ReadEntryFromStream(fs, dataStart, fileLength, child, rel);
+                        string patched = PatchLocalExecConsentJs(Encoding.UTF8.GetString(origBytes), lang);
+                        byte[] patchedBytes = Utf8NoBom.GetBytes(patched);
+                        if (!BytesEqual(origBytes, patchedBytes))
+                        {
+                            plan.ExtraUpserts.Add(new DesktopExtraUpsert { RelPath = rel, Bytes = patchedBytes, IsNewEntry = false });
+                            plan.NativeConsentPatches++;
+                        }
+                    }
+                }
+                JsonObject viewerHtmlNode = FindNode(root, ".vite/renderer/file_viewer/fileViewer.html");
+                if (viewerHtmlNode != null && !viewerHtmlNode.ContainsKey("files") && !viewerHtmlNode.ContainsKey("link") && !IsUnpacked(viewerHtmlNode))
+                {
+                    string rel = ".vite/renderer/file_viewer/fileViewer.html";
+                    byte[] origBytes = ReadEntryFromStream(fs, dataStart, fileLength, viewerHtmlNode, rel);
+                    string patched = PatchFileViewerHtml(Encoding.UTF8.GetString(origBytes), lang);
+                    byte[] patchedBytes = Utf8NoBom.GetBytes(patched);
+                    if (!BytesEqual(origBytes, patchedBytes))
+                    {
+                        plan.ExtraUpserts.Add(new DesktopExtraUpsert { RelPath = rel, Bytes = patchedBytes, IsNewEntry = false });
+                        plan.NativeConsentPatches++;
+                    }
+                }
+
+                // 3. resources/i18n/en-US.json 覆盖分流：19.x 已原生直启中文则保持 en-US 干净；旧版保留兼容覆写
                 try
                 {
                     byte[] enUsBytes = ReadEntryFromStream(fs, dataStart, fileLength, baseNode, basePath);
-                    LocaleMergeResult merged = LocaleMerger.Merge(
-                        Encoding.UTF8.GetString(enUsBytes),
-                        Encoding.UTF8.GetString(desktopBytes));
-                    plan.MergedCount = merged.Changed;
-                    if (merged.Changed > 0)
+                    if (anyMainActivationHit)
                     {
-                        plan.NewEnUsBytes = Utf8NoBom.GetBytes(merged.Json);
+                        // 先校验 JSON 合法性，然后保持原版英文不污染以支持设置页切回英文
+                        if (!(FastJson.Parse(Encoding.UTF8.GetString(enUsBytes)) is JsonObject) ||
+                            !(FastJson.Parse(Encoding.UTF8.GetString(desktopBytes)) is JsonObject))
+                        {
+                            throw new InvalidOperationException("桌面词库 JSON 根节点不是对象");
+                        }
+                        plan.SkippedEnUsMerge = true;
+                    }
+                    else
+                    {
+                        LocaleMergeResult merged = LocaleMerger.Merge(
+                            Encoding.UTF8.GetString(enUsBytes),
+                            Encoding.UTF8.GetString(desktopBytes));
+                        plan.MergedCount = merged.Changed;
+                        if (merged.Changed > 0)
+                        {
+                            plan.NewEnUsBytes = Utf8NoBom.GetBytes(merged.Json);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -2975,7 +3885,26 @@ namespace ClaudeZh
                     return plan;
                 }
 
-                // 若 app.asar 含本地框架壳层目录（resources/frame/shell/），按键投影补全切片、注入元标签并同步清单哈希
+                // 4. resources/i18n/<Lang>.json：缺失时新增，已存在但内容变化时热更新
+                string localePath = "resources/i18n/" + lang + ".json";
+                JsonObject i18nParent = FindNode(root, "resources/i18n");
+                JsonObject existingLocaleNode = FindNode(root, localePath);
+                if (existingLocaleNode == null && i18nParent != null && i18nParent.ContainsKey("files"))
+                {
+                    plan.AddLocaleEntry = true;
+                    plan.NewLocaleBytes = desktopBytes;
+                }
+                else if (existingLocaleNode != null && !existingLocaleNode.ContainsKey("files") && !existingLocaleNode.ContainsKey("link") && !IsUnpacked(existingLocaleNode))
+                {
+                    byte[] existingLocaleBytes = ReadEntryFromStream(fs, dataStart, fileLength, existingLocaleNode, localePath);
+                    if (!BytesEqual(existingLocaleBytes, desktopBytes))
+                    {
+                        plan.UpdateLocaleEntry = true;
+                        plan.NewLocaleBytes = desktopBytes;
+                    }
+                }
+
+                // 5. 若 app.asar 含本地框架壳层目录（resources/frame/shell/），按键投影补全切片、注入元标签并同步清单哈希
                 if (!string.IsNullOrEmpty(frontendPackPath) && File.Exists(frontendPackPath))
                 {
                     string fsHtmlRel = "resources/frame/shell/frame-shell.html";
@@ -3001,6 +3930,7 @@ namespace ClaudeZh
                                 effectiveEnFallback = TryReadEntryUtf8FromAsar(siblingIon, "i18n/en-US.json");
                             }
 
+                            bool refIsEnglish = string.Equals(refName, "en-US.json", StringComparison.OrdinalIgnoreCase);
                             int fsTotal;
                             int fsTranslated;
                             string sliceJson = BuildFrameShellCatalogJson(
@@ -3008,6 +3938,7 @@ namespace ClaudeZh
                                 frontendText,
                                 lang,
                                 effectiveEnFallback,
+                                refIsEnglish,
                                 out fsTotal,
                                 out fsTranslated);
                             byte[] sliceBytes = Utf8NoBom.GetBytes(sliceJson);
@@ -3070,22 +4001,97 @@ namespace ClaudeZh
                         }
                     }
                 }
-            }
 
-            string localePath = "resources/i18n/" + lang + ".json";
-            JsonObject i18nParent = FindNode(root, "resources/i18n");
-            bool hasLocale = FindNode(root, localePath) != null;
-            if (!hasLocale && i18nParent != null && i18nParent.ContainsKey("files"))
-            {
-                plan.AddLocaleEntry = true;
-                plan.NewLocaleBytes = desktopBytes;
+                // 6. 19.x 制品编辑器独立切片（Design 画布 + Slides 幻灯片）：存在目录与对应词库时注入，否则静默跳过
+                if (!string.IsNullOrEmpty(frameTypesPackPath) && File.Exists(frameTypesPackPath))
+                {
+                    string frameTypesText = File.ReadAllText(frameTypesPackPath, Encoding.UTF8);
+                    string[] editorTypes = new string[] { "design", "slides" };
+                    for (int t = 0; t < editorTypes.Length; t++)
+                    {
+                        string edType = editorTypes[t];
+                        string baseDir = "resources/frame/types/" + edType;
+                        string i18nDirRel = baseDir + "/artifact-type/i18n";
+                        string htmlRel = baseDir + "/index.html";
+                        JsonObject i18nDirNode = FindNode(root, i18nDirRel);
+                        JsonObject htmlNode = FindNode(root, htmlRel);
+                        if (i18nDirNode == null || !i18nDirNode.ContainsKey("files") ||
+                            htmlNode == null || htmlNode.ContainsKey("files") || htmlNode.ContainsKey("link") || IsUnpacked(htmlNode))
+                        {
+                            continue;
+                        }
+                        JsonObject i18nFiles = i18nDirNode.GetOrNull("files") as JsonObject;
+                        string refFileName = PickReferenceFrameTypeFileName(i18nFiles);
+                        if (string.IsNullOrEmpty(refFileName)) continue;
+                        JsonObject refNode = i18nFiles.GetOrNull(refFileName) as JsonObject;
+                        byte[] refBytes = ReadEntryFromStream(fs, dataStart, fileLength, refNode, i18nDirRel + "/" + refFileName);
+                        int ftTotal;
+                        int ftTranslated;
+                        string sliceJson = BuildFrameTypeCatalogJson(Encoding.UTF8.GetString(refBytes), frameTypesText, out ftTotal, out ftTranslated);
+                        byte[] sliceBytes = Utf8NoBom.GetBytes(sliceJson);
+                        string sliceRel = i18nDirRel + "/" + lang + ".js";
+
+                        JsonObject existingSliceNode = i18nFiles.GetOrNull(lang + ".js") as JsonObject;
+                        bool isNewSlice = (existingSliceNode == null);
+                        bool sliceChanged = true;
+                        if (!isNewSlice && !existingSliceNode.ContainsKey("files") && !existingSliceNode.ContainsKey("link") && !IsUnpacked(existingSliceNode))
+                        {
+                            byte[] existingSliceBytes = ReadEntryFromStream(fs, dataStart, fileLength, existingSliceNode, sliceRel);
+                            sliceChanged = !BytesEqual(existingSliceBytes, sliceBytes);
+                        }
+                        if (sliceChanged)
+                        {
+                            plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                            {
+                                RelPath = sliceRel,
+                                Bytes = sliceBytes,
+                                IsNewEntry = isNewSlice
+                            });
+                            if (isNewSlice) addedExtraEntries++;
+                        }
+
+                        byte[] origHtmlBytes = ReadEntryFromStream(fs, dataStart, fileLength, htmlNode, htmlRel);
+                        string patchedHtml = PatchAppifactIndexHtml(Encoding.UTF8.GetString(origHtmlBytes), edType, lang);
+                        byte[] patchedHtmlBytes = Utf8NoBom.GetBytes(patchedHtml);
+                        if (!BytesEqual(origHtmlBytes, patchedHtmlBytes))
+                        {
+                            plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                            {
+                                RelPath = htmlRel,
+                                Bytes = patchedHtmlBytes,
+                                IsNewEntry = false
+                            });
+                        }
+
+                        string thumbRel = baseDir + "/artifact-type/thumbnail/thumbnail.json";
+                        JsonObject thumbNode = FindNode(root, thumbRel);
+                        if (thumbNode != null && !thumbNode.ContainsKey("files") && !thumbNode.ContainsKey("link") && !IsUnpacked(thumbNode))
+                        {
+                            byte[] origThumbBytes = ReadEntryFromStream(fs, dataStart, fileLength, thumbNode, thumbRel);
+                            byte[] patchedThumbBytes = PatchAppifactThumbnailJson(origThumbBytes, lang);
+                            if (!BytesEqual(origThumbBytes, patchedThumbBytes))
+                            {
+                                plan.ExtraUpserts.Add(new DesktopExtraUpsert
+                                {
+                                    RelPath = thumbRel,
+                                    Bytes = patchedThumbBytes,
+                                    IsNewEntry = false
+                                });
+                            }
+                        }
+
+                        plan.FrameTypesPatchedCount++;
+                        plan.FrameTypesTotalKeys += ftTotal;
+                        plan.FrameTypesTranslatedKeys += ftTranslated;
+                    }
+                }
             }
 
             plan.Header = root;
             plan.OldDataStart = dataStart;
             plan.OldPayloadLength = fileLength - dataStart;
             plan.ExpectedEntryCount = paths.Count + (plan.AddLocaleEntry ? 1 : 0) + addedExtraEntries;
-            plan.NeedsWrite = (plan.MergedCount > 0) || plan.AddLocaleEntry || (plan.ExtraUpserts.Count > 0);
+            plan.NeedsWrite = (plan.MergedCount > 0) || plan.AddLocaleEntry || plan.UpdateLocaleEntry || (plan.ExtraUpserts.Count > 0);
             return plan;
         }
 
@@ -3094,12 +4100,20 @@ namespace ClaudeZh
             DesktopShellPatchResult res = new DesktopShellPatchResult
             {
                 MergedCount = plan.MergedCount,
+                SkippedEnUsMerge = plan.SkippedEnUsMerge,
                 AddedLocale = plan.AddLocaleEntry,
+                UpdatedLocale = plan.UpdateLocaleEntry,
+                MainProcessActivationPatches = plan.MainProcessActivationPatches,
+                MainProcessStaticPatches = plan.MainProcessStaticPatches,
+                NativeConsentPatches = plan.NativeConsentPatches,
                 FrameShellInstalled = plan.FrameShellInstalled,
                 FrameShellTotalKeys = plan.FrameShellTotalKeys,
                 FrameShellTranslatedKeys = plan.FrameShellTranslatedKeys,
                 FrameShellHtmlChanged = plan.FrameShellHtmlChanged,
-                FrameShellManifestUpdated = plan.FrameShellManifestUpdated
+                FrameShellManifestUpdated = plan.FrameShellManifestUpdated,
+                FrameTypesPatchedCount = plan.FrameTypesPatchedCount,
+                FrameTypesTotalKeys = plan.FrameTypesTotalKeys,
+                FrameTypesTranslatedKeys = plan.FrameTypesTranslatedKeys
             };
             if (!plan.NeedsWrite) return res;
             if (plan.OldPayloadLength < 0) throw new InvalidOperationException("app.asar 长度异常: " + plan.AsarPath);
@@ -3117,14 +4131,18 @@ namespace ClaudeZh
                 appendOffset += plan.NewEnUsBytes.Length;
             }
 
-            if (plan.AddLocaleEntry && plan.NewLocaleBytes != null)
+            if ((plan.AddLocaleEntry || plan.UpdateLocaleEntry) && plan.NewLocaleBytes != null)
             {
                 JsonObject parentFiles = (FindNode(plan.Header, "resources/i18n").GetOrNull("files")) as JsonObject;
-                JsonObject newNode = new JsonObject(3);
-                newNode.Set("size", (long)plan.NewLocaleBytes.Length);
-                newNode.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
-                newNode.Set("integrity", ComputeIntegrity(plan.NewLocaleBytes, blockSize));
-                parentFiles.Set(plan.Lang + ".json", newNode);
+                JsonObject locNode = parentFiles.GetOrNull(plan.Lang + ".json") as JsonObject;
+                if (locNode == null)
+                {
+                    locNode = new JsonObject(3);
+                    parentFiles.Set(plan.Lang + ".json", locNode);
+                }
+                locNode.Set("size", (long)plan.NewLocaleBytes.Length);
+                locNode.Set("offset", appendOffset.ToString(CultureInfo.InvariantCulture));
+                locNode.Set("integrity", ComputeIntegrity(plan.NewLocaleBytes, blockSize));
                 appendOffset += plan.NewLocaleBytes.Length;
             }
 
@@ -3178,7 +4196,7 @@ namespace ClaudeZh
                     {
                         dstFs.Write(plan.NewEnUsBytes, 0, plan.NewEnUsBytes.Length);
                     }
-                    if (plan.AddLocaleEntry && plan.NewLocaleBytes != null && plan.NewLocaleBytes.Length > 0)
+                    if ((plan.AddLocaleEntry || plan.UpdateLocaleEntry) && plan.NewLocaleBytes != null && plan.NewLocaleBytes.Length > 0)
                     {
                         dstFs.Write(plan.NewLocaleBytes, 0, plan.NewLocaleBytes.Length);
                     }
@@ -3876,40 +4894,130 @@ function Get-ClaudeResourcesPath {
     }
 }
 
-function Get-ClaudeConfigPaths {
-    if (-not $env:LOCALAPPDATA) {
+function Test-ClaudeUserDataMigratedAway {
+    param([string]$UserDataDir)
+
+    if (-not $UserDataDir -or -not (Test-Path -LiteralPath $UserDataDir -PathType Container)) {
+        return $false
+    }
+    $tombstones = @(Get-ChildItem -LiteralPath $UserDataDir -Filter ".user-data-left.*" -File -Force -ErrorAction SilentlyContinue)
+    return ($tombstones.Count -gt 0)
+}
+
+function Get-ClaudeUserDataRoots {
+    $localAppDataRoots = New-Object System.Collections.Generic.List[string]
+    $appDataRoots = New-Object System.Collections.Generic.List[string]
+
+    $addUniqueDir = {
+        param($list, [string]$candidate)
+        if ([string]::IsNullOrWhiteSpace($candidate)) { return }
+        $norm = $candidate.Trim().TrimEnd('\', '/')
+        if ([string]::IsNullOrWhiteSpace($norm)) { return }
+        foreach ($existing in $list) {
+            if ([string]::Equals($existing, $norm, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+        }
+        $list.Add($norm)
+    }
+
+    # 提权 UAC 场景下优先纳入原普通用户的 AppData / LocalAppData 目录
+    & $addUniqueDir $localAppDataRoots $env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA
+    if ($env:CLAUDE_ZH_ORIGINAL_USER_PROFILE) {
+        & $addUniqueDir $localAppDataRoots (Join-Path $env:CLAUDE_ZH_ORIGINAL_USER_PROFILE "AppData\Local")
+    }
+    & $addUniqueDir $localAppDataRoots $env:LOCALAPPDATA
+
+    & $addUniqueDir $appDataRoots $env:CLAUDE_ZH_ORIGINAL_APPDATA
+    if ($env:CLAUDE_ZH_ORIGINAL_USER_PROFILE) {
+        & $addUniqueDir $appDataRoots (Join-Path $env:CLAUDE_ZH_ORIGINAL_USER_PROFILE "AppData\Roaming")
+    }
+    & $addUniqueDir $appDataRoots $env:APPDATA
+
+    if ($localAppDataRoots.Count -eq 0 -and $appDataRoots.Count -eq 0) {
         return @()
     }
 
-    $configPaths = @()
-    if ($env:APPDATA) {
-        $configPaths += Join-Path $env:APPDATA "Claude\config.json"
-        $configPaths += Join-Path $env:APPDATA "Claude-3p\config.json"
+    $activeRoots = New-Object System.Collections.Generic.List[string]
+    $addActiveRoot = {
+        param([string]$dirPath)
+        if ([string]::IsNullOrWhiteSpace($dirPath)) { return }
+        if (-not (Test-Path -LiteralPath $dirPath -PathType Container)) { return }
+        if (Test-ClaudeUserDataMigratedAway $dirPath) { return }
+        $norm = $dirPath.TrimEnd('\', '/')
+        foreach ($existing in $activeRoots) {
+            if ([string]::Equals($existing, $norm, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+        }
+        $activeRoots.Add($norm)
     }
 
     $packageNames = @()
-    $packages = @(Get-ClaudeAppxPackages)
-    foreach ($package in $packages) {
-        if ($package.PackageFamilyName) {
-            $packageNames += $package.PackageFamilyName
+    try {
+        $packages = @(Get-ClaudeAppxPackages)
+        foreach ($package in $packages) {
+            if ($package.PackageFamilyName) {
+                $packageNames += $package.PackageFamilyName
+            }
+        }
+    } catch { }
+
+    foreach ($localRoot in $localAppDataRoots) {
+        # 1. 最高优先级：19.x 3P 模式真实活跃 userData 目录 (%LOCALAPPDATA%\Claude-3p)
+        & $addActiveRoot (Join-Path $localRoot "Claude-3p")
+
+        # 2. 19.x MSIX 1P 迁出后的真实活跃 userData 目录 (%LOCALAPPDATA%\Claude-Data\claude_*)
+        $claudeDataRoot = Join-Path $localRoot "Claude-Data"
+        if (Test-Path -LiteralPath $claudeDataRoot -PathType Container) {
+            $migratedDirs = @(Get-ChildItem -LiteralPath $claudeDataRoot -Filter "claude_*" -Directory -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending)
+            foreach ($md in $migratedDirs) {
+                & $addActiveRoot $md.FullName
+            }
+        }
+
+        # 3. 传统 MSIX Packages 虚拟化目录（已迁出留有 .user-data-left.* 墓碑者自动跳过）
+        $pkgCandidates = New-Object System.Collections.Generic.List[string]
+        foreach ($pn in $packageNames) {
+            if (-not $pkgCandidates.Contains($pn)) { $pkgCandidates.Add($pn) }
+        }
+        $packageRoot = Join-Path $localRoot "Packages"
+        if (Test-Path -LiteralPath $packageRoot -PathType Container) {
+            $packageDirs = @(Get-ChildItem (Join-Path $packageRoot "*Claude_*") -Directory -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending)
+            foreach ($packageDir in $packageDirs) {
+                if (-not $pkgCandidates.Contains($packageDir.Name)) { $pkgCandidates.Add($packageDir.Name) }
+            }
+        }
+        foreach ($packageName in $pkgCandidates) {
+            $packagePath = Join-Path $packageRoot $packageName
+            & $addActiveRoot (Join-Path $packagePath "LocalCache\Roaming\Claude")
+            & $addActiveRoot (Join-Path $packagePath "LocalCache\Roaming\Claude-3p")
         }
     }
 
-    if ($packageNames.Count -eq 0) {
-        $packageRoot = Join-Path $env:LOCALAPPDATA "Packages"
-        $packageDirs = @(Get-ChildItem (Join-Path $packageRoot "*Claude_*") -Directory -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending)
-        foreach ($packageDir in $packageDirs) {
-            $packageNames += $packageDir.Name
+    foreach ($roamingRoot in $appDataRoots) {
+        # 4. 传统桌面版目录（仅目录已存在且未迁出时纳入）
+        & $addActiveRoot (Join-Path $roamingRoot "Claude")
+        & $addActiveRoot (Join-Path $roamingRoot "Claude-3p")
+    }
+
+    # 全机尚未存在任何目录（首次安装前）时保底返回标准默认目录
+    if ($activeRoots.Count -eq 0) {
+        if ($localAppDataRoots.Count -gt 0) {
+            $activeRoots.Add((Join-Path $localAppDataRoots[0] "Claude-3p"))
+        }
+        if ($appDataRoots.Count -gt 0) {
+            $activeRoots.Add((Join-Path $appDataRoots[0] "Claude"))
         }
     }
 
-    foreach ($packageName in @($packageNames | Select-Object -Unique)) {
-        $packagePath = Join-Path (Join-Path $env:LOCALAPPDATA "Packages") $packageName
-        $configPaths += Join-Path $packagePath "LocalCache\Roaming\Claude\config.json"
-        $configPaths += Join-Path $packagePath "LocalCache\Roaming\Claude-3p\config.json"
-    }
+    return @($activeRoots)
+}
 
+function Get-ClaudeConfigPaths {
+    $roots = @(Get-ClaudeUserDataRoots)
+    $configPaths = @()
+    foreach ($root in $roots) {
+        $configPaths += Join-Path $root "config.json"
+    }
     return @($configPaths | Select-Object -Unique)
 }
 
@@ -4312,6 +5420,12 @@ function Get-LanguageResources {
         Require-File $path
     }
 
+    # 19.x Design / Slides 制品编辑器词库为可选资源：存在即自动启用，不存在时静默跳过
+    $frameTypesPath = Join-Path $resourcesDir "frame-types-$Lang.json"
+    if (Test-Path -LiteralPath $frameTypesPath -PathType Leaf) {
+        $resources["FrameTypes"] = $frameTypesPath
+    }
+
     return $resources
 }
 
@@ -4420,15 +5534,23 @@ function Install-LanguageFiles {
     Write-Host "  installed ion-dist/i18n/statsig/$Lang.json" -ForegroundColor Green
 
     # Claude 2.9939.2 起前端强制加载 dynamic catalog，缺失会让整个语言包加载失败并
-    # 回退英文。若项目自带对应的中文 dynamic 词表则优先使用，否则按官方 en-US 原文兜底。
+    # 回退英文。以官方 en-US.json 为底表合并中文 dynamic 词表，确保新增键永不缺失。
     $dynamicDir = Join-Path $i18nDir "dynamic"
     $dynamicEn = Join-Path $dynamicDir "en-US.json"
     if (Test-Path $dynamicEn) {
         $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
         $localizedDynamic = Join-Path (Split-Path -Parent $scriptDir) "resources\dynamic-$Lang.json"
-        $dynamicSource = if (Test-Path $localizedDynamic) { $localizedDynamic } else { $dynamicEn }
         New-Item -ItemType Directory -Path $dynamicDir -Force | Out-Null
-        Copy-Item $dynamicSource (Join-Path $dynamicDir "$Lang.json") -Force
+        if (Test-Path -LiteralPath $localizedDynamic -PathType Leaf) {
+            [void](Initialize-ClaudeZhFastEngine)
+            $mergedDyn = [ClaudeZh.ZeroDiskAsarEngine]::MergeDynamicCatalogBytes(
+                [IO.File]::ReadAllBytes($dynamicEn),
+                [IO.File]::ReadAllBytes($localizedDynamic))
+            [IO.File]::WriteAllBytes((Join-Path $dynamicDir "$Lang.json"), $mergedDyn)
+        }
+        else {
+            Copy-Item $dynamicEn (Join-Path $dynamicDir "$Lang.json") -Force
+        }
         Write-Host "  installed ion-dist/i18n/dynamic/$Lang.json" -ForegroundColor Green
     }
 }
@@ -5137,6 +6259,9 @@ function Invoke-ZeroDiskFrontendPatch {
         Write-Host "  installed ion-dist/i18n/frame-shell/$Lang.json（$($res.FrameShellTranslatedKeys)/$($res.FrameShellTotalKeys) 条已翻译）" -ForegroundColor Green
     }
     Write-Host "  语言白名单注册：更新 $($res.RegisterChanged) 个文件，已注册 $($res.RegisterAlready) 个文件（共扫描 $($res.TotalJsFiles) 个前端脚本）" -ForegroundColor Green
+    if ($res.IndexHtmlWhitelistChanged -gt 0 -or $res.IndexHtmlCatalogsPatched) {
+        Write-Host "  已同步入口页 index.html 语言白名单（$($res.IndexHtmlWhitelistChanged) 处）与 i18n-catalogs 哈希索引" -ForegroundColor Green
+    }
     Write-Host "  patched hardcoded frontend strings: $($res.HardcodedReplacements) replacements in $($res.HardcodedFiles) files" -ForegroundColor Green
     if ($res.SlashStatus -eq "updated") {
         Write-Host "  patched bilingual slash command menu (${Lang}): $($res.SlashFileName)" -ForegroundColor Green
@@ -5145,13 +6270,18 @@ function Invoke-ZeroDiskFrontendPatch {
     } elseif ($res.SlashWarning) {
         Write-Host "  [WARNING] Slash command gloss skipped: $($res.SlashWarning)" -ForegroundColor DarkYellow
     }
-    if ($res.DisplayNamesPatched -gt 0) {
-        Write-Host "  patched language display names: $($res.DisplayNamesPatched) files" -ForegroundColor Green
-    } elseif ($res.DisplayNamesAlready -gt 0) {
+    if ($res.DisplayNamesPatched -gt 0 -or $res.StaticLocaleTablesPatched -gt 0) {
+        Write-Host "  已修补语言显示名：Intl 拦截 $($res.DisplayNamesPatched) 处，静态语言表 $($res.StaticLocaleTablesPatched) 处" -ForegroundColor Green
+    } elseif ($res.DisplayNamesAlready -gt 0 -or $res.StaticLocaleTablesAlready -gt 0) {
         Write-Host "  no language display name changes needed" -ForegroundColor Green
+    }
+    if ($res.FrameShellFilesManifestUpdated) {
+        Write-Host "  已同步 frame-shell.files.json 哈希清单（重算 $($res.FrameShellFilesManifestRehashed) 个文件）" -ForegroundColor Green
     }
     if ($res.MergeWarning) {
         Write-Host "  [提示] 词库不是有效 JSON，跳过中英合并: $($res.MergeWarning)" -ForegroundColor DarkYellow
+    } elseif ($res.SkippedEnUsMerge) {
+        Write-Host "  19.x 原生直启模式：保留 i18n/en-US.json 原始英文（支持设置页自由切回英文）" -ForegroundColor Green
     } elseif ($res.MergedLocaleEntries -gt 0) {
         Write-Host "  ion-dist.asar 已把 $Lang 词库覆盖进 i18n/en-US.json（$($res.MergedLocaleEntries) 条）" -ForegroundColor Green
     }
@@ -5602,8 +6732,9 @@ function Install-FrameShellLocale {
 
     $totalKeys = 0
     $translatedKeys = 0
+    $refIsEnglish = [string]::Equals([IO.Path]::GetFileName($refFile), "en-US.json", [StringComparison]::OrdinalIgnoreCase)
     $sliceJson = [ClaudeZh.ZeroDiskAsarEngine]::BuildFrameShellCatalogJson(
-        $refText, $frontendText, $Lang, $enUsFallback, [ref]$totalKeys, [ref]$translatedKeys)
+        $refText, $frontendText, $Lang, $enUsFallback, $refIsEnglish, [ref]$totalKeys, [ref]$translatedKeys)
     $sliceBytes = $Utf8NoBom.GetBytes($sliceJson)
     $hash8 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex($sliceBytes)
 
@@ -5625,6 +6756,32 @@ function Install-FrameShellLocale {
         Backup-ModifiedFile $ResourcesPath $htmlPath
         [IO.File]::WriteAllText($htmlPath, $patchedHtml, $Utf8NoBom)
     }
+
+    # Directory 模式下同步根目录 frame-shell.files.json 中被改写脚本的 SHA-256 哈希
+    $fsFilesManifest = Join-Path $ResourcesPath "ion-dist\frame-shell.files.json"
+    if (Test-Path -LiteralPath $fsFilesManifest -PathType Leaf) {
+        $origManBytes = [IO.File]::ReadAllBytes($fsFilesManifest)
+        $manObj = [ClaudeZh.FastJson]::Parse([Text.Encoding]::UTF8.GetString($origManBytes))
+        if ($manObj -is [ClaudeZh.JsonObject]) {
+            $fileMap = New-Object 'System.Collections.Generic.Dictionary[string,byte[]]' ([StringComparer]::Ordinal)
+            for ($mi = 0; $mi -lt $manObj.Keys.Count; $mi++) {
+                $rk = [string]$manObj.Keys[$mi]
+                $rel = if ($rk.StartsWith("/")) { $rk.Substring(1) } else { $rk }
+                $diskFile = Join-Path (Join-Path $ResourcesPath "ion-dist") ($rel -replace '/', '\')
+                if (Test-Path -LiteralPath $diskFile -PathType Leaf) {
+                    $fileMap[$rel] = [IO.File]::ReadAllBytes($diskFile)
+                }
+            }
+            $rehashed = 0
+            $newManBytes = [ClaudeZh.ZeroDiskAsarEngine]::SyncFrameShellFilesManifestBytes($origManBytes, $fileMap, [ref]$rehashed)
+            if ($rehashed -gt 0) {
+                Backup-ModifiedFile $ResourcesPath $fsFilesManifest
+                [IO.File]::WriteAllBytes($fsFilesManifest, $newManBytes)
+                Write-Host "  已同步 Directory 模式 frame-shell.files.json（重算 $rehashed 个文件哈希）" -ForegroundColor Green
+            }
+        }
+    }
+
     Write-Host "  installed ion-dist/i18n/frame-shell/$Lang.json（$translatedKeys/$totalKeys 条已翻译）" -ForegroundColor Green
     return $true
 }
@@ -5634,15 +6791,15 @@ function Patch-DesktopShellLocale {
         [string]$ResourcesPath,
         [string]$Lang,
         [switch]$DeferIntegritySync,
-        [string]$FrontendPackPath = ""
+        [string]$FrontendPackPath = "",
+        [string]$FrameTypesPackPath = ""
     )
 
     $script:LastDesktopShellChanged = 0
 
     # Claude 4.29+ 的主进程界面（原生菜单栏、任务栏右键菜单）只从 app.asar 内的
-    # resources/i18n 词库取文案，但语言白名单不含中文、渲染进程还会把 locale 写回
-    # en-US，所以仅补一份 <Lang>.json 不会生效。app.asar 是主进程包，真实安装里含
-    # unpacked / executable / 共享偏移条目，解包重打包会破坏主进程，因此这里单遍差量改写头部与 payload。
+    # resources/i18n 词库取文案；app.asar 含 unpacked / executable / 共享偏移条目，
+    # 解包重打包会破坏主进程，因此这里单遍无损差量改写头部与 payload。
     $asarPath = Join-Path $ResourcesPath "app.asar"
     if (-not (Test-Path -LiteralPath $asarPath -PathType Leaf)) {
         Write-Host "  [提示] 未找到 app.asar，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
@@ -5655,11 +6812,18 @@ function Patch-DesktopShellLocale {
         return
     }
 
+    $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+    $projectResDir = Join-Path (Split-Path -Parent $scriptDir) "resources"
     if (-not $FrontendPackPath) {
-        $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-        $candidateFront = Join-Path (Split-Path -Parent $scriptDir) "resources\frontend-$Lang.json"
+        $candidateFront = Join-Path $projectResDir "frontend-$Lang.json"
         if (Test-Path -LiteralPath $candidateFront -PathType Leaf) {
             $FrontendPackPath = $candidateFront
+        }
+    }
+    if (-not $FrameTypesPackPath) {
+        $candidateFrameTypes = Join-Path $projectResDir "frame-types-$Lang.json"
+        if (Test-Path -LiteralPath $candidateFrameTypes -PathType Leaf) {
+            $FrameTypesPackPath = $candidateFrameTypes
         }
     }
     $enUsFallback = $null
@@ -5670,7 +6834,7 @@ function Patch-DesktopShellLocale {
 
     $basePath = "resources/i18n/en-US.json"
     [void](Initialize-ClaudeZhFastEngine)
-    $plan = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch($asarPath, $desktopPack, $Lang, $FrontendPackPath, $enUsFallback)
+    $plan = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch($asarPath, $desktopPack, $Lang, $FrontendPackPath, $enUsFallback, $FrameTypesPackPath)
     if ($plan.Skipped) {
         if ($plan.SkipReason -eq "missing_base") {
             Write-Host "  [提示] app.asar 内未找到 $basePath，当前版本可能不读取壳层词库，跳过主进程菜单汉化。" -ForegroundColor DarkYellow
@@ -5685,25 +6849,44 @@ function Patch-DesktopShellLocale {
     if ($plan.NeedsWrite) {
         Backup-ModifiedFile $ResourcesPath $asarPath
         $res = [ClaudeZh.ZeroDiskAsarEngine]::CommitDesktopShellPatch($plan, $AsarIntegrityBlockSize)
-        if ($res.MergedCount -gt 0) {
+        if ($res.SkippedEnUsMerge) {
+            Write-Host "  19.x 主进程原生直启模式：保留 app.asar/$basePath 原始英文" -ForegroundColor Green
+        }
+        elseif ($res.MergedCount -gt 0) {
             $changed = $res.MergedCount
             Write-Host "  app.asar 已把 $Lang 词库覆盖进 $basePath（$changed 条）" -ForegroundColor Green
         }
         else {
             Write-Host "  app.asar 的 $basePath 已是最新中文词库" -ForegroundColor Green
         }
-        if ($res.AddedLocale) {
-            Write-Host "  app.asar 已补入主进程词库 resources/i18n/$Lang.json" -ForegroundColor Green
+        if ($res.AddedLocale -or $res.UpdatedLocale) {
+            Write-Host "  app.asar 已同步主进程词库 resources/i18n/$Lang.json" -ForegroundColor Green
             $changed = $changed + 1
+        }
+        if ($res.MainProcessActivationPatches -gt 0) {
+            Write-Host "  app.asar 已完成 19.x 主进程语言激活补丁（$($res.MainProcessActivationPatches) 处：门控白名单/引导兜底/系统语言表）" -ForegroundColor Green
+            $changed = $changed + $res.MainProcessActivationPatches
+        }
+        if ($res.MainProcessStaticPatches -gt 0) {
+            Write-Host "  app.asar 已汉化主进程纯静态安全标题（$($res.MainProcessStaticPatches) 处）" -ForegroundColor Green
+            $changed = $changed + $res.MainProcessStaticPatches
+        }
+        if ($res.NativeConsentPatches -gt 0) {
+            Write-Host "  app.asar 已汉化原生授权弹窗与文件预览窗静态文案（$($res.NativeConsentPatches) 个文件）" -ForegroundColor Green
+            $changed = $changed + $res.NativeConsentPatches
         }
         if ($res.FrameShellInstalled) {
             Write-Host "  app.asar 已补入框架壳层切片 resources/frame/shell/i18n/frame-shell/$Lang.json（$($res.FrameShellTranslatedKeys)/$($res.FrameShellTotalKeys) 条已翻译）" -ForegroundColor Green
             $changed = $changed + 1
         }
+        if ($res.FrameTypesPatchedCount -gt 0) {
+            Write-Host "  app.asar 已注入制品编辑器切片（$($res.FrameTypesPatchedCount) 套编辑器，$($res.FrameTypesTranslatedKeys)/$($res.FrameTypesTotalKeys) 条已翻译）" -ForegroundColor Green
+            $changed = $changed + $res.FrameTypesPatchedCount
+        }
         Write-InstallElapsed "单遍差量更新 app.asar"
     }
     else {
-        Write-Host "  app.asar 的 $basePath 已是最新中文词库" -ForegroundColor Green
+        Write-Host "  app.asar 已是最新中文状态，无需重写" -ForegroundColor Green
     }
 
     $script:LastDesktopShellChanged = $changed
@@ -6241,6 +7424,45 @@ function Register-Language {
     if (($changed + $already) -eq 0) {
         throw "未能注册中文语言，Claude 前端 bundle 格式可能已经变化。"
     }
+
+    # 同步修补入口页 ion-dist\index.html（2 处语言白名单 + <meta name="i18n-catalogs"> 哈希索引）
+    $indexHtmlPath = Join-Path $ResourcesPath "ion-dist\index.html"
+    if (Test-Path -LiteralPath $indexHtmlPath -PathType Leaf) {
+        [void](Initialize-ClaudeZhFastEngine)
+        $baseFile = Join-Path $ResourcesPath "ion-dist\i18n\$Lang.json"
+        $dynFile = Join-Path $ResourcesPath "ion-dist\i18n\dynamic\$Lang.json"
+        $baseHash12 = if (Test-Path -LiteralPath $baseFile -PathType Leaf) {
+            [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex12([IO.File]::ReadAllBytes($baseFile))
+        } else { $null }
+        $dynHash12 = if (Test-Path -LiteralPath $dynFile -PathType Leaf) {
+            [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex12([IO.File]::ReadAllBytes($dynFile))
+        } else { $null }
+        $origIndexHtml = [IO.File]::ReadAllText($indexHtmlPath, [Text.Encoding]::UTF8)
+        $wlChg = 0
+        $catChg = $false
+        $patchedIndexHtml = [ClaudeZh.ZeroDiskAsarEngine]::PatchIndexHtmlI18n(
+            $origIndexHtml, $Lang, $BaseLanguageList, $LanguageListPattern,
+            $baseHash12, $dynHash12, [ref]$wlChg, [ref]$catChg)
+        if ($patchedIndexHtml -cne $origIndexHtml) {
+            Backup-ModifiedFile $ResourcesPath $indexHtmlPath
+            [IO.File]::WriteAllText($indexHtmlPath, $patchedIndexHtml, $Utf8NoBom)
+            Write-Host "  已同步入口页 index.html 语言白名单（$wlChg 处）与 i18n-catalogs 索引" -ForegroundColor Green
+        }
+    }
+
+    # 顺带汉化独立壳层页纯静态标题（frame-connect.html / frame-manage.html）
+    foreach ($shName in @("frame-connect.html", "frame-manage.html")) {
+        $shPath = Join-Path (Join-Path $ResourcesPath "ion-dist") $shName
+        if (Test-Path -LiteralPath $shPath -PathType Leaf) {
+            [void](Initialize-ClaudeZhFastEngine)
+            $origSh = [IO.File]::ReadAllText($shPath, [Text.Encoding]::UTF8)
+            $patchedSh = [ClaudeZh.ZeroDiskAsarEngine]::PatchIonStandaloneHtmlTitle($shName, $origSh, $Lang)
+            if ($patchedSh -cne $origSh) {
+                Backup-ModifiedFile $ResourcesPath $shPath
+                [IO.File]::WriteAllText($shPath, $patchedSh, $Utf8NoBom)
+            }
+        }
+    }
 }
 
 function Patch-LanguageDisplayNames {
@@ -6253,11 +7475,6 @@ function Patch-LanguageDisplayNames {
         return
     }
     $jsFiles = @(Get-FrontendJsFilesContaining $assetsDir @("Intl.DisplayNames", $marker))
-    if ($jsFiles.Count -eq 0) {
-        Write-Host "  no Intl.DisplayNames bundle found; skipping language display names" -ForegroundColor DarkYellow
-        return
-    }
-
     $patch = ';(()=>{const e=Intl.DisplayNames&&Intl.DisplayNames.prototype;if(!e||e.__claudeZhLabelPatch)return;const n=e.of;e.of=function(e){const t=String(e);return t==="zh-CN"?"简体中文":t==="zh-HK"?"繁體中文（香港）":t==="zh-TW"?"繁體中文（台灣）":n.call(this,e)},Object.defineProperty(e,"__claudeZhLabelPatch",{value:!0})})();'
     $patchedFiles = 0
     foreach ($file in $jsFiles) {
@@ -6273,7 +7490,24 @@ function Patch-LanguageDisplayNames {
         $patchedFiles += 1
     }
 
-    if ($patchedFiles -eq 0) {
+    # 19.x 静态语言显示名表（cv 11 语核心表与 Yr 45 语扩展表）幂等注入中文名称
+    [void](Initialize-ClaudeZhFastEngine)
+    $staticFiles = @(Get-FrontendJsFilesContaining $assetsDir @("Indonesian (Indonesia)", "Chinese (Traditional)"))
+    $staticPatched = 0
+    foreach ($file in $staticFiles) {
+        $text = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
+        $matched = $false
+        $changed = $false
+        $updated = [ClaudeZh.ZeroDiskAsarEngine]::PatchStaticLocaleTables($text, [ref]$matched, [ref]$changed)
+        if ($matched -and $changed) {
+            Backup-ModifiedFile $ResourcesPath $file.FullName
+            [System.IO.File]::WriteAllText($file.FullName, $updated, $Utf8NoBom)
+            Write-Host "  已注入静态语言名表（cv/Yr）: $($file.Name)" -ForegroundColor Green
+            $staticPatched += 1
+        }
+    }
+
+    if ($patchedFiles -eq 0 -and $staticPatched -eq 0) {
         Write-Host "  no language display name changes needed" -ForegroundColor Green
     }
 }
@@ -6296,6 +7530,17 @@ function Unregister-Language {
         if ($updated -cne $text) {
             [System.IO.File]::WriteAllText($file.FullName, $updated, $Utf8NoBom)
             Write-Host "  removed language whitelist entries: $($file.Name)" -ForegroundColor Green
+        }
+    }
+
+    $indexHtmlPath = Join-Path $ResourcesPath "ion-dist\index.html"
+    if (Test-Path -LiteralPath $indexHtmlPath -PathType Leaf) {
+        [void](Initialize-ClaudeZhFastEngine)
+        $origHtml = [IO.File]::ReadAllText($indexHtmlPath, [Text.Encoding]::UTF8)
+        $cleanHtml = [ClaudeZh.ZeroDiskAsarEngine]::UnpatchIndexHtmlI18n($origHtml, $BaseLanguageList, $LanguageListPattern)
+        if ($cleanHtml -cne $origHtml) {
+            [IO.File]::WriteAllText($indexHtmlPath, $cleanHtml, $Utf8NoBom)
+            Write-Host "  removed index.html language whitelist and i18n-catalogs entries" -ForegroundColor Green
         }
     }
 }
@@ -6703,42 +7948,314 @@ function Patch-SlashCommandMenu {
     Write-Host "  patched bilingual slash command menu (${Language}): $($candidate.File.Name)" -ForegroundColor Green
 }
 
-function Set-ClaudeLocale {
-    param([string]$Locale)
+function Resolve-LocaleRollbackStatePath {
+    param(
+        [string]$ResourcesPath = "",
+        [string]$RollbackStatePath = ""
+    )
 
-    if (-not $env:LOCALAPPDATA) {
-        Write-Host "  [警告] LOCALAPPDATA 未设置，跳过用户配置。" -ForegroundColor DarkYellow
-        return
+    if (-not [string]::IsNullOrWhiteSpace($RollbackStatePath)) {
+        return $RollbackStatePath
     }
+    if (-not [string]::IsNullOrWhiteSpace($ResourcesPath)) {
+        return (Join-Path (Get-BackupRoot $ResourcesPath) "locale-rollback-state.json")
+    }
+    $localRoot = if ($env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA) { $env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA } else { $env:LOCALAPPDATA }
+    if (-not [string]::IsNullOrWhiteSpace($localRoot)) {
+        return (Join-Path (Join-Path $localRoot "Claude-3p") ".claude-zh-locale-rollback-state.json")
+    }
+    return $null
+}
 
-    $configPaths = Get-ClaudeConfigPaths
-    if ($configPaths.Count -eq 0) {
+function Get-CoworkAccountSettingsFiles {
+    param([string[]]$UserDataRoots)
+
+    $results = New-Object System.Collections.Generic.List[string]
+    foreach ($root in @($UserDataRoots)) {
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        $sessionsRoot = Join-Path $root "local-agent-mode-sessions"
+        if (-not (Test-Path -LiteralPath $sessionsRoot -PathType Container)) { continue }
+        # 严格限制 2 层子目录（<accountId>/<orgId>/cowork_account_settings.json），不碰任何其他会话文件
+        $lvl1Dirs = @(Get-ChildItem -LiteralPath $sessionsRoot -Directory -ErrorAction SilentlyContinue)
+        foreach ($d1 in $lvl1Dirs) {
+            $lvl2Dirs = @(Get-ChildItem -LiteralPath $d1.FullName -Directory -ErrorAction SilentlyContinue)
+            foreach ($d2 in $lvl2Dirs) {
+                $candidate = Join-Path $d2.FullName "cowork_account_settings.json"
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                    $results.Add($candidate)
+                }
+            }
+        }
+    }
+    return @($results)
+}
+
+function Write-FastJsonAtomic {
+    param(
+        [string]$Path,
+        [object]$JsonObject
+    )
+
+    $parent = Split-Path -Parent $Path
+    if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $bytes = [ClaudeZh.FastJson]::SerializeToUtf8Bytes($JsonObject, 1024)
+    $tmpPath = "$Path.zh-tmp-" + [guid]::NewGuid().ToString("N")
+    try {
+        [IO.File]::WriteAllBytes($tmpPath, $bytes)
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            Move-Item -LiteralPath $tmpPath -Destination $Path -Force
+        }
+        else {
+            Move-Item -LiteralPath $tmpPath -Destination $Path -Force
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmpPath -PathType Leaf) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Set-ClaudeLocale {
+    param(
+        [string]$Locale,
+        [string]$ResourcesPath = "",
+        [string]$RollbackStatePath = ""
+    )
+
+    $userDataRoots = @(Get-ClaudeUserDataRoots)
+    if ($userDataRoots.Count -eq 0) {
         Write-Host "  [警告] 未找到 Claude 用户配置目录，跳过用户配置。" -ForegroundColor DarkYellow
         return
     }
 
-    foreach ($configPath in $configPaths) {
-        $parent = Split-Path -Parent $configPath
-        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    [void](Initialize-ClaudeZhFastEngine)
 
-        $config = [pscustomobject]@{}
-        if (Test-Path $configPath) {
+    $statePath = Resolve-LocaleRollbackStatePath -ResourcesPath $ResourcesPath -RollbackStatePath $RollbackStatePath
+    $isZhTarget = ($Locale -in @("zh-CN", "zh-TW", "zh-HK"))
+    $stateObj = $null
+    $entriesObj = $null
+    $stateDirty = $false
+    if ($isZhTarget -and $statePath) {
+        if (Test-Path -LiteralPath $statePath -PathType Leaf) {
             try {
-                $loaded = Get-Content $configPath -Raw | ConvertFrom-Json
-                if ($loaded) {
-                    $config = $loaded
+                $parsedState = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($statePath, [Text.Encoding]::UTF8))
+                if ($parsedState -is [ClaudeZh.JsonObject]) {
+                    $stateObj = $parsedState
+                    $entriesObj = $stateObj.GetOrNull("entries")
+                }
+            } catch { }
+        }
+        if (-not ($stateObj -is [ClaudeZh.JsonObject])) {
+            $stateObj = New-Object ClaudeZh.JsonObject
+            $stateObj.Set("version", [long]1)
+        }
+        if (-not ($entriesObj -is [ClaudeZh.JsonObject])) {
+            $entriesObj = New-Object ClaudeZh.JsonObject
+            $stateObj.Set("entries", $entriesObj)
+        }
+    }
+
+    $recordOriginalIfAbsent = {
+        param([string]$FilePath, [string]$Kind, [bool]$Existed, [bool]$HadLocale, [string]$OriginalLocale)
+        if ($null -eq $entriesObj) { return }
+        $key = [IO.Path]::GetFullPath($FilePath)
+        # 仅首次记录原始语言基线，二次安装或切语绝不覆盖用户最初的语言值！
+        if ($entriesObj.ContainsKey($key)) { return }
+        $rec = New-Object ClaudeZh.JsonObject
+        $rec.Set("kind", $Kind)
+        $rec.Set("existed", $Existed)
+        $rec.Set("had_locale", $HadLocale)
+        $rec.Set("original_locale", $(if ($HadLocale) { $OriginalLocale } else { $null }))
+        $entriesObj.Set($key, $rec)
+        $script:LocaleRollbackStateDirtyFlag = $true
+    }
+    $script:LocaleRollbackStateDirtyFlag = $false
+
+    # 1. 更新所有活跃用户目录的 config.json（完整保留其余全部键）
+    foreach ($root in $userDataRoots) {
+        $configPath = Join-Path $root "config.json"
+        $existed = Test-Path -LiteralPath $configPath -PathType Leaf
+        $cfgObj = New-Object ClaudeZh.JsonObject
+        if ($existed) {
+            try {
+                $loaded = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($configPath, [Text.Encoding]::UTF8))
+                if ($loaded -is [ClaudeZh.JsonObject]) {
+                    $cfgObj = $loaded
+                }
+                else {
+                    throw "JSON root is not an object"
                 }
             }
             catch {
                 $backup = "$configPath.bak-invalid"
-                Copy-Item $configPath $backup -Force
+                Copy-Item -LiteralPath $configPath -Destination $backup -Force
                 Write-Host "  invalid JSON backed up: $backup" -ForegroundColor DarkYellow
+                $cfgObj = New-Object ClaudeZh.JsonObject
             }
         }
 
-        $config | Add-Member -NotePropertyName "locale" -NotePropertyValue $Locale -Force
-        Save-JsonNoBom $configPath $config
-        Write-Host "  locale=${Locale}: $configPath" -ForegroundColor Green
+        $hadLocale = $cfgObj.ContainsKey("locale")
+        $origLocale = if ($hadLocale) { [string]$cfgObj.GetOrNull("locale") } else { $null }
+        & $recordOriginalIfAbsent $configPath "config" $existed $hadLocale $origLocale
+
+        if (-not $hadLocale -or -not [string]::Equals($origLocale, $Locale, [StringComparison]::Ordinal)) {
+            $cfgObj.Set("locale", $Locale)
+            Write-FastJsonAtomic -Path $configPath -JsonObject $cfgObj
+            Write-Host "  locale=${Locale}: $configPath" -ForegroundColor Green
+        }
+        else {
+            Write-Host "  locale already ${Locale}: $configPath" -ForegroundColor DarkGray
+        }
+    }
+
+    # 2. 同步更新 3P 账号设置文件 cowork_account_settings.json 中的 __account_profile.locale
+    #    严禁触碰 Local Storage、Cookies、Token 及任何聊天会话文件！
+    $accountFiles = @(Get-CoworkAccountSettingsFiles -UserDataRoots $userDataRoots)
+    foreach ($acctPath in $accountFiles) {
+        try {
+            $loadedAcct = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($acctPath, [Text.Encoding]::UTF8))
+            if (-not ($loadedAcct -is [ClaudeZh.JsonObject])) { continue }
+            $profileObj = $loadedAcct.GetOrNull("__account_profile")
+            if (-not ($profileObj -is [ClaudeZh.JsonObject])) {
+                $profileObj = New-Object ClaudeZh.JsonObject
+                $loadedAcct.Set("__account_profile", $profileObj)
+            }
+            $hadAcctLocale = $profileObj.ContainsKey("locale")
+            $origAcctLocale = if ($hadAcctLocale) { [string]$profileObj.GetOrNull("locale") } else { $null }
+            & $recordOriginalIfAbsent $acctPath "cowork_account_settings" $true $hadAcctLocale $origAcctLocale
+
+            if (-not $hadAcctLocale -or -not [string]::Equals($origAcctLocale, $Locale, [StringComparison]::Ordinal)) {
+                $profileObj.Set("locale", $Locale)
+                Write-FastJsonAtomic -Path $acctPath -JsonObject $loadedAcct
+                Write-Host "  __account_profile.locale=${Locale}: $acctPath" -ForegroundColor Green
+            }
+            else {
+                Write-Host "  __account_profile.locale already ${Locale}: $acctPath" -ForegroundColor DarkGray
+            }
+        }
+        catch {
+            Write-Host "  [警告] 跳过无法解析的账号语言设置文件: $acctPath ($($_.Exception.Message))" -ForegroundColor DarkYellow
+        }
+    }
+
+    if ($script:LocaleRollbackStateDirtyFlag -and $statePath -and ($stateObj -is [ClaudeZh.JsonObject])) {
+        Write-FastJsonAtomic -Path $statePath -JsonObject $stateObj
+        Write-Host "  已保存语言回退基线快照: $statePath" -ForegroundColor DarkGray
+    }
+}
+
+function Restore-ClaudeLocale {
+    param(
+        [string]$ResourcesPath = "",
+        [string]$RollbackStatePath = ""
+    )
+
+    [void](Initialize-ClaudeZhFastEngine)
+    $statePath = Resolve-LocaleRollbackStatePath -ResourcesPath $ResourcesPath -RollbackStatePath $RollbackStatePath
+
+    # 优先按安装前保存的 locale-rollback-state.json 逐个精准回退
+    if ($statePath -and (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+        try {
+            $stateObj = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($statePath, [Text.Encoding]::UTF8))
+            $entriesObj = if ($stateObj -is [ClaudeZh.JsonObject]) { $stateObj.GetOrNull("entries") } else { $null }
+            if ($entriesObj -is [ClaudeZh.JsonObject]) {
+                for ($i = 0; $i -lt $entriesObj.Keys.Count; $i++) {
+                    $filePath = [string]$entriesObj.Keys[$i]
+                    $rec = $entriesObj.Values[$i]
+                    if (-not ($rec -is [ClaudeZh.JsonObject])) { continue }
+                    if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { continue }
+
+                    $kind = [string]$rec.GetOrNull("kind")
+                    $existed = [bool]$rec.GetOrNull("existed")
+                    $hadLocale = [bool]$rec.GetOrNull("had_locale")
+                    $origLocaleVal = $rec.GetOrNull("original_locale")
+
+                    try {
+                        $doc = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($filePath, [Text.Encoding]::UTF8))
+                        if (-not ($doc -is [ClaudeZh.JsonObject])) { continue }
+
+                        if ($kind -eq "cowork_account_settings") {
+                            $profileObj = $doc.GetOrNull("__account_profile")
+                            if ($profileObj -is [ClaudeZh.JsonObject]) {
+                                if ($hadLocale -and $null -ne $origLocaleVal) {
+                                    $profileObj.Set("locale", [string]$origLocaleVal)
+                                }
+                                else {
+                                    [void]$profileObj.Remove("locale")
+                                }
+                                Write-FastJsonAtomic -Path $filePath -JsonObject $doc
+                                Write-Host "  已精准还原账号语言设置: $filePath" -ForegroundColor Green
+                            }
+                        }
+                        else {
+                            if ($hadLocale -and $null -ne $origLocaleVal) {
+                                $doc.Set("locale", [string]$origLocaleVal)
+                                Write-FastJsonAtomic -Path $filePath -JsonObject $doc
+                                Write-Host "  已精准还原配置语言 ($([string]$origLocaleVal)): $filePath" -ForegroundColor Green
+                            }
+                            else {
+                                [void]$doc.Remove("locale")
+                                if (-not $existed -and $doc.Count -eq 0) {
+                                    Remove-Item -LiteralPath $filePath -Force -ErrorAction SilentlyContinue
+                                    Write-Host "  已清理安装前不存在的空配置文件: $filePath" -ForegroundColor Green
+                                }
+                                else {
+                                    Write-FastJsonAtomic -Path $filePath -JsonObject $doc
+                                    Write-Host "  已移除安装器新增的 locale 键: $filePath" -ForegroundColor Green
+                                }
+                            }
+                        }
+                    }
+                    catch {
+                        Write-Host "  [警告] 还原语言配置失败: $filePath ($($_.Exception.Message))" -ForegroundColor DarkYellow
+                    }
+                }
+                Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
+                return
+            }
+        }
+        catch {
+            Write-Host "  [警告] 读取语言回退快照失败，降级为安全中文回退: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        }
+    }
+
+    # 无快照兜底：仅将值为 zh-CN/zh-TW/zh-HK 的项安全回退为 en-US，绝不误伤官方 1P 的 zh-Hans / zh-Hant！
+    $zhSet = @("zh-CN", "zh-TW", "zh-HK")
+    $userDataRoots = @(Get-ClaudeUserDataRoots)
+    foreach ($root in $userDataRoots) {
+        $configPath = Join-Path $root "config.json"
+        if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { continue }
+        try {
+            $doc = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($configPath, [Text.Encoding]::UTF8))
+            if ($doc -is [ClaudeZh.JsonObject]) {
+                $cur = [string]$doc.GetOrNull("locale")
+                if ($cur -in $zhSet) {
+                    $doc.Set("locale", "en-US")
+                    Write-FastJsonAtomic -Path $configPath -JsonObject $doc
+                    Write-Host "  locale=en-US (安全回退): $configPath" -ForegroundColor Green
+                }
+            }
+        } catch { }
+    }
+    $accountFiles = @(Get-CoworkAccountSettingsFiles -UserDataRoots $userDataRoots)
+    foreach ($acctPath in $accountFiles) {
+        try {
+            $doc = [ClaudeZh.FastJson]::Parse([IO.File]::ReadAllText($acctPath, [Text.Encoding]::UTF8))
+            if ($doc -is [ClaudeZh.JsonObject]) {
+                $profileObj = $doc.GetOrNull("__account_profile")
+                if ($profileObj -is [ClaudeZh.JsonObject]) {
+                    $cur = [string]$profileObj.GetOrNull("locale")
+                    if ($cur -in $zhSet) {
+                        $profileObj.Set("locale", "en-US")
+                        Write-FastJsonAtomic -Path $acctPath -JsonObject $doc
+                        Write-Host "  __account_profile.locale=en-US (安全回退): $acctPath" -ForegroundColor Green
+                    }
+                }
+            }
+        } catch { }
     }
 }
 
@@ -7870,7 +9387,8 @@ function Install-WindowsLanguagePack {
             Write-Step "[5/7] 注册中文语言"
             Write-Step "[6/7] 汉化硬编码界面文本"
             Invoke-ZeroDiskFrontendPatch $patchTarget $pack $LanguageCode
-            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"]
+            $ftPath = if ($pack.ContainsKey("FrameTypes")) { [string]$pack["FrameTypes"] } else { "" }
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"] -FrameTypesPackPath $ftPath
             Sync-ClaudeExeAsarIntegrity $resourcesPath
             Close-FrontendPatchTarget $patchTarget
             $usedAsarFrontend = $true
@@ -7888,12 +9406,21 @@ function Install-WindowsLanguagePack {
             Patch-SlashCommandMenu $resourcesPath $LanguageCode
             Patch-LanguageDisplayNames $resourcesPath
             [void](Install-FrameShellLocale $resourcesPath $pack["Frontend"] $LanguageCode)
-            # 前端同样固定加载 en-US 词库，把中文词库合并进去才能覆盖仅存在于词库的文案。
-            $mergedFrontend = Merge-LocaleOverride (Join-Path $resourcesPath "ion-dist\i18n") $LanguageCode
-            if ($mergedFrontend -gt 0) {
-                Write-Host "  ion-dist.asar 已把 $LanguageCode 词库覆盖进 i18n/en-US.json（$mergedFrontend 条）" -ForegroundColor Green
+            # 19.x 入口页含 i18n-catalogs 时已原生直启中文，跳过覆写 en-US.json 保留切回英文能力；旧版仍合并
+            $dirIndexHtml = Join-Path $resourcesPath "ion-dist\index.html"
+            $dirIsV19Native = (Test-Path -LiteralPath $dirIndexHtml -PathType Leaf) -and
+                ([IO.File]::ReadAllText($dirIndexHtml, [Text.Encoding]::UTF8).IndexOf("i18n-catalogs", [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            if ($dirIsV19Native) {
+                Write-Host "  19.x 原生直启模式：保留 ion-dist/i18n/en-US.json 原始英文" -ForegroundColor Green
             }
-            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"]
+            else {
+                $mergedFrontend = Merge-LocaleOverride (Join-Path $resourcesPath "ion-dist\i18n") $LanguageCode
+                if ($mergedFrontend -gt 0) {
+                    Write-Host "  ion-dist.asar 已把 $LanguageCode 词库覆盖进 i18n/en-US.json（$mergedFrontend 条）" -ForegroundColor Green
+                }
+            }
+            $ftPath = if ($pack.ContainsKey("FrameTypes")) { [string]$pack["FrameTypes"] } else { "" }
+            Patch-DesktopShellLocale $resourcesPath $LanguageCode -DeferIntegritySync -FrontendPackPath $pack["Frontend"] -FrameTypesPackPath $ftPath
             Complete-FrontendPatchTarget $patchTarget
             if ($patchTarget.Mode -ne "Asar" -and $script:LastDesktopShellChanged -gt 0) {
                 Sync-ClaudeExeAsarIntegrity $resourcesPath
@@ -7907,7 +9434,7 @@ function Install-WindowsLanguagePack {
         Patch-CoworkService $resourcesPath $appVersion
 
         Write-Step "[7/7] 写入用户语言配置"
-        Set-ClaudeLocale $LanguageCode
+        Set-ClaudeLocale $LanguageCode -ResourcesPath $resourcesPath
 
         Write-Step "重启 Claude Desktop"
         Restart-Claude $claudePath
@@ -8025,7 +9552,7 @@ function Uninstall-WindowsLanguagePack {
     Unregister-Language $resourcesPath
 
     Write-Step "[4/4] 恢复用户语言配置"
-    Set-ClaudeLocale "en-US"
+    Restore-ClaudeLocale -ResourcesPath $resourcesPath
 
     Write-Host ""
     Write-Host "卸载完成。请重启 Claude Desktop 使更改生效。" -ForegroundColor Green

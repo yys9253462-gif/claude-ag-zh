@@ -628,14 +628,14 @@ test("独立版权限快速预检遵守无补丁不提权、占用不误判与�
   assert.doesNotMatch(program, /public static class QEC/, "提权包装脚本不再重复编译 QEC，统一交由安装脚本单次编译");
 });
 
-test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React Compiler 形态与旧版内联形态、98 条三语词表与二次幂等", { skip: process.platform !== "win32" }, async () => {
+test("斜杠命令菜单三代锚点（C# 与 PS）同时兼容 19.x tF 形态、18.x React Compiler 形态与旧版内联形态、126 条三语词表与二次幂等", { skip: process.platform !== "win32" }, async () => {
   // 1. 静态核查三语词表完整性、无「您」与补丁配置结构
   const glosses = JSON.parse(await readFile(join(repoRoot, "resources", "slash-command-glosses.json"), "utf8"));
   const patchProfile = JSON.parse(await readFile(join(repoRoot, "resources", "slash-command-menu-patch.json"), "utf8"));
   const cnKeys = Object.keys(glosses["zh-CN"]).sort();
   const twKeys = Object.keys(glosses["zh-TW"]).sort();
   const hkKeys = Object.keys(glosses["zh-HK"]).sort();
-  assert.equal(cnKeys.length, 98, "斜杠命令三语词表应包含 98 条命令（49 原有 + 19 核心 + 30 CLI 扩展）");
+  assert.equal(cnKeys.length, 126, "斜杠命令三语词表应包含 126 条命令（98 原有 + 7 内置技能 + 17 别名 + 4 设计子命令）");
   assert.deepEqual(twKeys, cnKeys, "zh-TW 键集合必须与 zh-CN 完全一致");
   assert.deepEqual(hkKeys, cnKeys, "zh-HK 键集合必须与 zh-CN 完全一致");
   for (const lang of ["zh-CN", "zh-TW", "zh-HK"]) {
@@ -645,15 +645,29 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
       assert.equal(v.includes("您"), false, `${lang}.${k} 不得含敬称「您」`);
     }
   }
-  for (const requiredCmd of ["auto-mode-setup", "clear", "commit", "commit-push-pr", "create-pr", "focus", "goal", "insights", "logs", "output-style", "pr-comments", "recap", "release-notes", "reload-plugins", "reload-skills", "remote-control", "reset-limits", "send-to-project", "usage-credits", "branch", "doctor", "hooks", "ultraplan", "voice"]) {
+  for (const requiredCmd of [
+    "auto-mode-setup", "clear", "commit", "commit-push-pr", "create-pr", "focus", "goal", "insights", "logs",
+    "output-style", "pr-comments", "recap", "release-notes", "reload-plugins", "reload-skills", "remote-control",
+    "reset-limits", "send-to-project", "usage-credits", "branch", "doctor", "hooks", "ultraplan", "voice",
+    "docx", "draft-design-system", "frontend-design", "pdf", "pdf-reading", "pptx", "xlsx",
+    "allowed-tools", "bashes", "bug", "continue", "cost", "marketplace", "name", "new", "plugins", "rc",
+    "remote", "reset", "settings", "share", "side", "tp", "workflow",
+    "design-consent", "design-login", "design-revoke", "design-sync"
+  ]) {
     assert.ok(glosses["zh-CN"][requiredCmd], `缺少新增命令 ${requiredCmd}`);
   }
-  assert.ok(Array.isArray(patchProfile.fallback_anchors) && patchProfile.fallback_anchors.length >= 1, "必须提供向后兼容旧版的 fallback_anchors");
+  assert.ok(Array.isArray(patchProfile.fallback_anchors) && patchProfile.fallback_anchors.length >= 2, "必须提供兼容 18.x 与旧版内联形态的双重 fallback_anchors");
   assert.match(patchProfile.replacement, /ms-2 text-secondary/, "新版主替换模板必须使用 ms-2 text-secondary");
 
   const tempRoot = await mkdtemp(join(tmpdir(), "claude-slash-dual-"));
   try {
-    // 2. 构造真实 18.57950.2.0 React Compiler 形态样本与旧版内联形态样本
+    // 2. 构造真实 19.28495.1.0 tF 形态、18.57950.2.0 React Compiler 形态与旧版内联形态三代样本
+    const v19SlashJs =
+      'function tF(e,t,n){let r=e.shownLabel??e.label,i=e.onThisComputer,a=e.isPlugin,c=gl("span",{dir:n&&bq(r)?"ltr":void 0,className:Tc("min-w-0 truncate",i&&"text-secondary"),children:vp(r,t)});' +
+      'return VC(hx,An(e.wrapLabel?.(c)??c,a&&gl(fX,{variant:"neutral",size:"xs",children:"Plugin"})))}\n' +
+      'function renderV19(e){return e.type==="skill"?tF(e,q,!0):null;}\n' +
+      'export { renderV19 as SlashCommandMenuPopupBody };\n';
+
     const modernSlashJs =
       'function renderModern(e){let{item:t,query:g}=$e(e),a=(t.type==="skill"?t.shownLabel:void 0)??t.label,' +
       'o=x&&bq(a)?"ltr":void 0,c=t.type==="skill"&&t.onThisComputer&&"text-secondary",' +
@@ -670,14 +684,14 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
 
     const brokenNoSkillJs = modernSlashJs.replaceAll('t.type==="skill"', 't.type==="other"');
 
-    // 构造使用新版 React Compiler 形态的模拟 ion-dist.asar，验证 C# 零落盘引擎端到端命中 + 幂等 + 切换语言
+    // 构造使用 19.x tF 形态的模拟 ion-dist.asar，验证 C# 零落盘引擎端到端命中 + 幂等 + 切换语言
     const resDir = join(tempRoot, "resources");
     await mkdir(resDir, { recursive: true });
     const indexJsBuf = Buffer.from(
       'const langs=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];\n',
       "utf8"
     );
-    const modernSlashBuf = Buffer.from(modernSlashJs, "utf8");
+    const v19SlashBuf = Buffer.from(v19SlashJs, "utf8");
     const enUsBuf = Buffer.from(JSON.stringify({ "+0zv6gS/c6": "Image" }), "utf8");
     const ionHeader = {
       files: {
@@ -686,20 +700,21 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
             v1: {
               files: {
                 "index-abc.js": { size: indexJsBuf.length, offset: "0", integrity: computeIntegrity(indexJsBuf) },
-                "ccc334009-DTwhJ_2b.js": { size: modernSlashBuf.length, offset: String(indexJsBuf.length), integrity: computeIntegrity(modernSlashBuf) },
+                "ccc334009-D6Ew7vpl.js": { size: v19SlashBuf.length, offset: String(indexJsBuf.length), integrity: computeIntegrity(v19SlashBuf) },
               },
             },
           },
         },
         i18n: {
           files: {
-            "en-US.json": { size: enUsBuf.length, offset: String(indexJsBuf.length + modernSlashBuf.length), integrity: computeIntegrity(enUsBuf) },
+            "en-US.json": { size: enUsBuf.length, offset: String(indexJsBuf.length + v19SlashBuf.length), integrity: computeIntegrity(enUsBuf) },
           },
         },
       },
     };
-    const modernAsar = buildAsar(ionHeader, [indexJsBuf, modernSlashBuf, enUsBuf]);
-    await writeFile(join(resDir, "ion-dist.asar"), modernAsar.buffer);
+    const v19Asar = buildAsar(ionHeader, [indexJsBuf, v19SlashBuf, enUsBuf]);
+    await writeFile(join(resDir, "ion-dist.asar"), v19Asar.buffer);
+    await writeFile(join(tempRoot, "v19.js"), v19SlashJs, "utf8");
     await writeFile(join(tempRoot, "modern.js"), modernSlashJs, "utf8");
     await writeFile(join(tempRoot, "legacy.js"), legacySlashJs, "utf8");
     await writeFile(join(tempRoot, "noskill.js"), brokenNoSkillJs, "utf8");
@@ -734,32 +749,42 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
       ])}
       [void](Initialize-ClaudeZhFastEngine)
 
+      $v19Text = [IO.File]::ReadAllText('${join(tempRoot, "v19.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
       $modernText = [IO.File]::ReadAllText('${join(tempRoot, "modern.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
       $legacyText = [IO.File]::ReadAllText('${join(tempRoot, "legacy.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
       $noSkillText = [IO.File]::ReadAllText('${join(tempRoot, "noskill.js").replaceAll("'", "''")}', [Text.Encoding]::UTF8)
 
-      # 1. PS 回退模式测试：新版 React Compiler 首次命中 -> 二次幂等 -> 切换 zh-TW 热更新
+      # 1. PS 回退模式测试：19.x tF 主锚点首次命中 -> 二次幂等 -> 切换 zh-TW 热更新
       $cfgCn = Get-SlashCommandGlossConfig 'zh-CN'
       $cfgTw = Get-SlashCommandGlossConfig 'zh-TW'
 
-      $m1 = Convert-SlashCommandMenuText $modernText $cfgCn.Profile $cfgCn.Labels
-      if ($m1.Status -ne 'updated') { throw "PS 新版首次应返回 updated，实际: $($m1.Status)" }
-      if (-not $m1.Text.Contains('children:[u,t.type==="skill"&&t.anthropicDefined===!0&&__claudeZhSlashGloss(t.label)?gl("span",{className:"ms-2 text-secondary",children:__claudeZhSlashGloss(t.label)}):null]')) {
-        throw "PS 新版替换文本不符合预期: $($m1.Text)"
+      $v1 = Convert-SlashCommandMenuText $v19Text $cfgCn.Profile $cfgCn.Labels
+      if ($v1.Status -ne 'updated') { throw "PS 19.x 首次应返回 updated，实际: $($v1.Status)" }
+      if (-not $v1.Text.Contains('children:[vp(r,t),e.type==="skill"&&e.anthropicDefined===!0&&__claudeZhSlashGloss(e.label)?gl("span",{className:"ms-2 text-secondary",children:__claudeZhSlashGloss(e.label)}):null]')) {
+        throw "PS 19.x 替换文本不符合预期: $($v1.Text)"
       }
-      if (-not $m1.Text.Contains('"auto-mode-setup":"自动模式配置"') -or -not $m1.Text.Contains('"ultraplan":"深度计划"')) {
-        throw 'PS 新版未注入完整 98 条词表'
+      if (-not $v1.Text.Contains('"pdf-reading":"读取 PDF 文档"') -or -not $v1.Text.Contains('"design-sync":"同步设计稿"')) {
+        throw 'PS 19.x 未注入完整 126 条词表'
+      }
+      $v2 = Convert-SlashCommandMenuText $v1.Text $cfgCn.Profile $cfgCn.Labels
+      if ($v2.Status -ne 'already' -or $v2.Text -cne $v1.Text) { throw 'PS 19.x 二次幂等重跑失败' }
+
+      # 2. PS 回退模式测试：18.x React Compiler 回退锚点首次命中 -> 二次幂等 -> 切换 zh-TW 热更新
+      $m1 = Convert-SlashCommandMenuText $modernText $cfgCn.Profile $cfgCn.Labels
+      if ($m1.Status -ne 'updated') { throw "PS 18.x 首次应返回 updated，实际: $($m1.Status)" }
+      if (-not $m1.Text.Contains('children:[u,t.type==="skill"&&t.anthropicDefined===!0&&__claudeZhSlashGloss(t.label)?gl("span",{className:"ms-2 text-secondary",children:__claudeZhSlashGloss(t.label)}):null]')) {
+        throw "PS 18.x 替换文本不符合预期: $($m1.Text)"
       }
 
       $m2 = Convert-SlashCommandMenuText $m1.Text $cfgCn.Profile $cfgCn.Labels
-      if ($m2.Status -ne 'already' -or $m2.Text -cne $m1.Text) { throw 'PS 新版二次幂等重跑失败' }
+      if ($m2.Status -ne 'already' -or $m2.Text -cne $m1.Text) { throw 'PS 18.x 二次幂等重跑失败' }
 
       $m3 = Convert-SlashCommandMenuText $m1.Text $cfgTw.Profile $cfgTw.Labels
       if ($m3.Status -ne 'updated' -or -not $m3.Text.Contains('"reload-plugins":"重新載入外掛程式"')) {
-        throw 'PS 新版切语热更新失败'
+        throw 'PS 18.x 切语热更新失败'
       }
 
-      # 2. PS 回退模式测试：旧版内联夹具通过 fallback_anchors 命中与二次幂等
+      # 3. PS 回退模式测试：旧版内联夹具通过第二回退锚点命中与二次幂等
       $l1 = Convert-SlashCommandMenuText $legacyText $cfgCn.Profile $cfgCn.Labels
       if ($l1.Status -ne 'updated' -or -not $l1.Text.Contains('ms-2 text-muted-as-secondary')) {
         throw 'PS 旧版回退锚点未生效'
@@ -767,13 +792,13 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
       $l2 = Convert-SlashCommandMenuText $l1.Text $cfgCn.Profile $cfgCn.Labels
       if ($l2.Status -ne 'already' -or $l2.Text -cne $l1.Text) { throw 'PS 旧版二次幂等失败' }
 
-      # 3. 反向断言：缺失 skill 校验行必须被拒绝
+      # 4. 反向断言：缺失 skill 校验行必须被拒绝
       $rejected = $false
       try { [void](Convert-SlashCommandMenuText $noSkillText $cfgCn.Profile $cfgCn.Labels) }
       catch { $rejected = $true }
       if (-not $rejected) { throw '缺失 skill 行的异常文件未被拒绝' }
 
-      # 4. C# 零落盘引擎端到端：首次命中 -> 二次幂等 -> 切换 zh-TW
+      # 5. C# 零落盘引擎端到端（19.x tF 形态）：首次命中 -> 二次幂等 -> 切换 zh-TW
       $resDir = '${resDir.replaceAll("'", "''")}'
       $packCn = Get-LanguageResources 'zh-CN'
       $packTw = Get-LanguageResources 'zh-TW'
@@ -781,25 +806,27 @@ test("斜杠命令菜单双锚点（C# 与 PS）同时兼容 18.57950.2.0 React 
       Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
 
       $ionParsed1 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
-      $slashOut1 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed1 'assets/v1/ccc334009-DTwhJ_2b.js'))
-      if (-not $slashOut1.Contains('ms-2 text-secondary') -or -not $slashOut1.Contains('children:[u,t.type==="skill"')) {
-        throw "C# 引擎新版斜杠菜单未正确注入: $slashOut1"
+      $slashOut1 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed1 'assets/v1/ccc334009-D6Ew7vpl.js'))
+      if (-not $slashOut1.Contains('ms-2 text-secondary') -or -not $slashOut1.Contains('children:[vp(r,t),e.type==="skill"')) {
+        throw "C# 引擎 19.x 斜杠菜单未正确注入: $slashOut1"
       }
-      if (-not $slashOut1.Contains('"commit-push-pr":"提交并创建 PR"')) {
-        throw 'C# 引擎未写入新增斜杠词表'
+      if (-not $slashOut1.Contains('"commit-push-pr":"提交并创建 PR"') -or -not $slashOut1.Contains('"docx":"Word 文档处理"')) {
+        throw 'C# 引擎未写入完整 126 条斜杠词表'
       }
 
       # 二次幂等
       Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
       $ionParsed2 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
-      $slashOut2 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed2 'assets/v1/ccc334009-DTwhJ_2b.js'))
-      if ($slashOut2 -cne $slashOut1) { throw 'C# 引擎新版斜杠菜单二次重跑发生内容漂移' }
+      $slashOut2 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed2 'assets/v1/ccc334009-D6Ew7vpl.js'))
+      if ($slashOut2 -cne $slashOut1) { throw 'C# 引擎 19.x 斜杠菜单二次重跑发生内容漂移' }
 
       # 切语 zh-TW 热更新
       Invoke-ZeroDiskFrontendPatch $target $packTw 'zh-TW'
       $ionParsed3 = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
-      $slashOut3 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed3 'assets/v1/ccc334009-DTwhJ_2b.js'))
-      if (-not $slashOut3.Contains('"commit-push-pr":"提交並建立 PR"')) { throw 'C# 引擎切语热更新失败' }
+      $slashOut3 = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionParsed3 'assets/v1/ccc334009-D6Ew7vpl.js'))
+      if (-not $slashOut3.Contains('"commit-push-pr":"提交並建立 PR"') -or -not $slashOut3.Contains('"docx":"Word 文件處理"')) {
+        throw 'C# 引擎切语热更新失败'
+      }
 
       Write-Output 'SLASH_DUAL_ANCHOR_OK=1'
     `;
@@ -1065,6 +1092,439 @@ test("Frame Shell 双 ASAR（ion-dist + app.asar）与 Directory 模式独立切
     const res = runPsScript(psCode);
     assert.equal(res.status, 0, `Frame Shell 单测失败:\n${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /FRAME_SHELL_E2E_OK=1/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("19.x 全链路语言激活（主进程门控/引导/系统表 + index.html + cv/Yr + 0 德语泄漏 + frame-shell.files.json + Design/Slides + 原生授权窗）与幂等切语", { skip: process.platform !== "win32" }, async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "claude-v19-full-"));
+  try {
+    const resDir = join(tempRoot, "app", "resources");
+    await mkdir(resDir, { recursive: true });
+
+    // 1. 构造 19.x 模拟 ion-dist.asar
+    const indexJsBuf = Buffer.from(
+      'const langs=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];\n' +
+      'const dn=new Intl.DisplayNames(["en"],{type:"language"});\n',
+      "utf8"
+    );
+    const cvJsBuf = Buffer.from(
+      'var cv={"en-US":{name:"English (United States)",localName:"English (United States)"},"id-ID":{name:"Indonesian (Indonesia)",localName:"Indonesia (Indonesia)"}};export{cv};\n',
+      "utf8"
+    );
+    const yrJsBuf = Buffer.from(
+      'var Yr={"zh-Hans":{name:"Chinese (Simplified)",localName:"\\u4E2D\\u6587\\uFF08\\u7B80\\u4F53\\uFF09"},"zh-Hant":{name:"Chinese (Traditional)",localName:"\\u4E2D\\u6587\\uFF08\\u7E41\\u9AD4\\uFF09"}};export{Yr};\n',
+      "utf8"
+    );
+    const fsChunkBuf = Buffer.from('const ui={btn:"New project",lbl:"Weekly review"};\n', "utf8");
+    const indexHtmlBuf = Buffer.from(
+      '<!doctype html><html><head><meta charset="UTF-8">' +
+      '<meta name="i18n-catalogs" data-i18n-catalogs="de-DE:3a54960aa07b.5c9360a079b4,fr-FR:4b3466c94de3.0cb817188021">' +
+      '<script>var t=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];</script>' +
+      '<script>var h=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];</script>' +
+      '</head><body></body></html>',
+      "utf8"
+    );
+    const connectHtmlBuf = Buffer.from('<!doctype html><html><head><title>Connect</title></head><body></body></html>', "utf8");
+    const manageHtmlBuf = Buffer.from('<!doctype html><html><head><title>Share</title></head><body></body></html>', "utf8");
+    const fsFilesManBuf = Buffer.from(
+      JSON.stringify({
+        "/assets/v1/frame-shell-test.js": sha256Hex(fsChunkBuf),
+        "/assets/v1/index-abc.js": sha256Hex(indexJsBuf),
+      }),
+      "utf8"
+    );
+    const ionEnUsBuf = Buffer.from(JSON.stringify({ "+0zv6gS/c6": "Image", keepEn: "Original English" }), "utf8");
+    const ionDynEnBuf = Buffer.from(JSON.stringify({
+      "5nUga8tagy": "Big coding tasks. Claude plans and runs the workflow.",
+      "V79eYmgxZF": "Higher effort means more thorough responses.",
+      "existingKey": "English Dyn",
+    }), "utf8");
+
+    const ionBlobs = [
+      ["assets/v1/index-abc.js", indexJsBuf],
+      ["assets/v1/cebcee31a-test.js", cvJsBuf],
+      ["assets/v1/c12f1cf7e-test.js", yrJsBuf],
+      ["assets/v1/frame-shell-test.js", fsChunkBuf],
+      ["index.html", indexHtmlBuf],
+      ["frame-connect.html", connectHtmlBuf],
+      ["frame-manage.html", manageHtmlBuf],
+      ["frame-shell.files.json", fsFilesManBuf],
+      ["i18n/en-US.json", ionEnUsBuf],
+      ["i18n/dynamic/en-US.json", ionDynEnBuf],
+    ];
+    const ionHeader = { files: {} };
+    const ionChunks = [];
+    let ioff = 0;
+    for (const [rel, buf] of ionBlobs) {
+      const parts = rel.split("/");
+      let node = ionHeader;
+      for (const p of parts.slice(0, -1)) {
+        node.files[p] = node.files[p] || { files: {} };
+        node = node.files[p];
+      }
+      node.files[parts[parts.length - 1]] = { size: buf.length, offset: String(ioff), integrity: computeIntegrity(buf) };
+      ionChunks.push(buf);
+      ioff += buf.length;
+    }
+    await writeFile(join(resDir, "ion-dist.asar"), buildAsar(ionHeader, ionChunks).buffer);
+
+    // 2. 构造 19.x 模拟 app.asar（含全部 3 处主进程激活锚点、tier_1 静态标题、local_exec_consent、file_viewer、Frame Shell 德语防泄漏、Design & Slides）
+    const gatedJsBuf = Buffer.from(
+      'var r="en-US.de-DE.fr-FR.ko-KR.ja-JP.es-419.es-ES.it-IT.hi-IN.pt-BR.id-ID.am.vi.zh-Hans.zh-Hant".split(".");\n',
+      "utf8"
+    );
+    const mainChunkBuf = Buffer.from(
+      'var qMe={en:"en-US",de:"de-DE",fr:"fr-FR",ko:"ko-KR",ja:"ja-JP","es-419":"es-419",es:"es-ES",it:"it-IT",hi:"hi-IN",pt:"pt-BR",id:"id-ID"};\n' +
+      'function u5o(e,c){return{featureFlagsOrgUuid:e.orgUuid,locale:c?.locale??null,growthbook:{features:{}}}}\n',
+      "utf8"
+    );
+    const staticTier1Buf = Buffer.from(
+      'Menu.buildFromTemplate([{label:"Window",submenu:[{role:"close"},{role:"close",accelerator:"CmdOrCtrl+Shift+W"},{label:"Full Screen",accelerator:"F11",click:()=>0}]}]);\n' +
+      'dialog.showMessageBox({title:"Folder access request",message:V.length===1?"Allow Claude to access this folder?":`Allow Claude to access these ${V.length} folders?`});\n' +
+      'dialog.showMessageBox({title:"File Access Request",message:`Allow Claude to ${o} this file?`});\n' +
+      'dialog.showMessageBox({title:"Claude\\u2019s workspace disk is nearly full",message:`full ${r.n(i)}`});\n' +
+      'dialog.showErrorBox("Claude Desktop failed to launch","err");dialog.showErrorBox("A JavaScript error occurred in the main process",t);\n',
+      "utf8"
+    );
+    const consentHtmlBuf = Buffer.from(
+      '<html><body><span>Disconnecting clears the stored credentials for this connector on\nthis device.</span><button class="btn" id="cancel" type="button">Cancel</button></body></html>',
+      "utf8"
+    );
+    const consentJsBuf = Buffer.from(
+      'function f(e){switch(e.kind){' +
+      'case"disconnect":return{title:`Disconnect from ${e.connectorName}?`,desc:"Claude will stop using this connector until you connect again.",primaryLabel:"Disconnect",secondaryLabel:"Cancel"};' +
+      'case"host-mcp-sign-in":return{title:"Open this site to sign in?",desc:`Your sign-in will be stored on ${e.host}, not on this computer.`,primaryLabel:"Open",secondaryLabel:"Cancel"};' +
+      'case"plugin-programs":return{title:`Let the ${e.pluginName} plugin start programs on this computer?`,desc:e.sharedBy===void 0?"They can use your files. If you didn\'t upload or change this plugin, don\'t allow it.":`Only ${e.sharedBy}`,primaryLabel:"Allow",secondaryLabel:"Don\'t allow"};' +
+      'case"apply":return{title:"Apply settings from your organization?",primaryLabel:"Allow",secondaryLabel:"Quit"};}}' +
+      'e.textContent="Only allow these if you trust your organization\'s IT and expect them to be configured. If you quit, none of your organization\'s settings are applied and Claude asks again the next time it opens.";',
+      "utf8"
+    );
+    const viewerHtmlBuf = Buffer.from('<html><head><title>Preview</title></head><body></body></html>', "utf8");
+    const appEnUsBuf = Buffer.from(JSON.stringify({ "File": "File", "Edit": "Edit" }), "utf8");
+    const appDeFsBuf = Buffer.from(JSON.stringify({
+      "+0zv6gS/c6": "Bild",
+      "ESGGdCzpFr": "Gilt auch für später eingeladene Gäste.",
+      "JALmXV2vGl": "Nie",
+      "bZKPsC9hoa": "In {days, plural, one {# Tag} other {# Tagen}}",
+      "pP3ugdc+X2": "Öffentlicher Link und Gastzugriff enden",
+      "unknownGermanOnlyKey": "Nur Deutsch Wert",
+    }), "utf8");
+    const appFsHtmlBuf = Buffer.from(
+      `<!doctype html><html><head><meta name="frame-shell-i18n" data-shipped="en-US,de-DE" data-catalogs="de-DE:${sha256Hex(appDeFsBuf).slice(0, 8)}"></head></html>`,
+      "utf8"
+    );
+    const appFsManBuf = Buffer.from(JSON.stringify({
+      v: 1,
+      files: {
+        "frame-shell.html": { bytes: appFsHtmlBuf.length, contentType: "text/html; charset=utf-8", sha256: sha256Hex(appFsHtmlBuf) },
+        "i18n/frame-shell/de-DE.json": { bytes: appDeFsBuf.length, contentType: "application/json; charset=utf-8", sha256: sha256Hex(appDeFsBuf) },
+      },
+    }), "utf8");
+    const designDeBuf = Buffer.from(JSON.stringify({ "aa11bb": "Entwurf", "cc22dd": "DeutschOnly" }), "utf8");
+    const designHtmlBuf = Buffer.from(
+      '<!doctype html><html><head><template id="appifact-catalogues"><script src="artifact-type/i18n/de-DE.js" data-frame-by-hash></script><script src="artifact-type/i18n/pt-BR.js" data-frame-by-hash></script></template>' +
+      '<script>(function(){var i=["de-DE","es-419","es-ES","fr-FR","hi-IN","id-ID","it-IT","ja-JP","ko-KR","pt-BR"].indexOf(l);})()</script></head>' +
+      '<body><div><p style="color:#888">Loading…</p></div></body></html>',
+      "utf8"
+    );
+    const designThumbBuf = Buffer.from(JSON.stringify({ v: 1, captureOmits: ["artifact-type/app.js", "artifact-type/i18n/de-DE.js"] }), "utf8");
+    const slidesDeBuf = Buffer.from(JSON.stringify({ "ee33ff": "Folie", "gg44hh": "DeutschSlide" }), "utf8");
+    const slidesHtmlBuf = Buffer.from(
+      '<!doctype html><html><head><title>Slides</title><template id="appifact-catalogues"><script src="artifact-type/i18n/de-DE.js" data-frame-by-hash></script><script src="artifact-type/i18n/pt-BR.js" data-frame-by-hash></script></template>' +
+      '<script>(function(){var i=["de-DE","es-419","es-ES","fr-FR","hi-IN","id-ID","it-IT","ja-JP","ko-KR","pt-BR"].indexOf(l);})()</script></head><body></body></html>',
+      "utf8"
+    );
+
+    const appBlobs = [
+      [".vite/build/index.chunk-BAcBb4Uo.js", gatedJsBuf],
+      [".vite/build/index.chunk-ChZLEha3.js", mainChunkBuf],
+      [".vite/build/index.chunk-static.js", staticTier1Buf],
+      [".vite/renderer/local_exec_consent/localExecConsent.html", consentHtmlBuf],
+      [".vite/renderer/local_exec_consent/assets/main-CWEwRd2r.js", consentJsBuf],
+      [".vite/renderer/file_viewer/fileViewer.html", viewerHtmlBuf],
+      ["resources/i18n/en-US.json", appEnUsBuf],
+      ["resources/frame/shell/frame-shell.html", appFsHtmlBuf],
+      ["resources/frame/shell/shell-manifest.json", appFsManBuf],
+      ["resources/frame/shell/i18n/frame-shell/de-DE.json", appDeFsBuf],
+      ["resources/frame/types/design/index.html", designHtmlBuf],
+      ["resources/frame/types/design/artifact-type/i18n/de-DE.js", designDeBuf],
+      ["resources/frame/types/design/artifact-type/thumbnail/thumbnail.json", designThumbBuf],
+      ["resources/frame/types/slides/index.html", slidesHtmlBuf],
+      ["resources/frame/types/slides/artifact-type/i18n/de-DE.js", slidesDeBuf],
+    ];
+    const appHeader = { files: {} };
+    const appChunks = [];
+    let aoff = 0;
+    for (const [rel, buf] of appBlobs) {
+      const parts = rel.split("/");
+      let node = appHeader;
+      for (const p of parts.slice(0, -1)) {
+        node.files[p] = node.files[p] || { files: {} };
+        node = node.files[p];
+      }
+      node.files[parts[parts.length - 1]] = { size: buf.length, offset: String(aoff), integrity: computeIntegrity(buf) };
+      appChunks.push(buf);
+      aoff += buf.length;
+    }
+    await writeFile(join(resDir, "app.asar"), buildAsar(appHeader, appChunks).buffer);
+
+    // 临时构造 frame-types-zh-CN.json 与 frame-types-zh-TW.json 供测试
+    const ftCnPath = join(tempRoot, "frame-types-zh-CN.json");
+    const ftTwPath = join(tempRoot, "frame-types-zh-TW.json");
+    await writeFile(ftCnPath, JSON.stringify({ "aa11bb": "画布草稿", "ee33ff": "幻灯片页" }), "utf8");
+    await writeFile(ftTwPath, JSON.stringify({ "aa11bb": "畫布草稿", "ee33ff": "投影片頁" }), "utf8");
+
+    const psCode = `
+      ${psLoadHelperSnippet([
+        "Initialize-ClaudeZhFastEngine",
+        "Write-InstallElapsed",
+        "Format-ByteSize",
+        "Require-File",
+        "Get-BackupRoot",
+        "New-BackupSet",
+        "Get-RelativeResourcePath",
+        "Backup-ModifiedFile",
+        "Get-LanguageResources",
+        "Get-FrontendBundleMode",
+        "Test-AsarFrontendArchive",
+        "Get-SlashCommandGlossConfig",
+        "Remove-GeneratedFrontendWorkspace",
+        "Initialize-FrontendPatchTarget",
+        "Invoke-ZeroDiskFrontendPatch",
+        "Patch-DesktopShellLocale",
+        "Read-AsarHeader",
+        "Read-AsarHeaderFromFile",
+        "Get-AsarEntryNode",
+        "Read-AsarEntryBytes",
+        "Align-4",
+        "Get-UInt32LE",
+        "Get-Int32LE",
+      ])}
+      [void](Initialize-ClaudeZhFastEngine)
+
+      $resDir = '${resDir.replaceAll("'", "''")}'
+      $ftCn = '${ftCnPath.replaceAll("'", "''")}'
+      $ftTw = '${ftTwPath.replaceAll("'", "''")}'
+      $packCn = Get-LanguageResources 'zh-CN'
+      $packTw = Get-LanguageResources 'zh-TW'
+
+      # 1. 首次零落盘修补 ion-dist.asar 与单遍修补 app.asar
+      $target = Initialize-FrontendPatchTarget $resDir
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+      Patch-DesktopShellLocale $resDir 'zh-CN' -DeferIntegritySync -FrontendPackPath $packCn['Frontend'] -FrameTypesPackPath $ftCn
+
+      # 校验 ion-dist.asar：index.html、cv/Yr、dynamic 底表合并、en-US 保持干净、frame-shell.files.json 全量哈希同步
+      $ionP = Read-AsarHeaderFromFile (Join-Path $resDir 'ion-dist.asar')
+      $idxHtml = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'index.html'))
+      $zhBaseBytes = Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'i18n/zh-CN.json'
+      $zhDynBytes = Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'i18n/dynamic/zh-CN.json'
+      $expBase12 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex12($zhBaseBytes)
+      $expDyn12 = [ClaudeZh.ZeroDiskAsarEngine]::ComputeShortSha256Hex12($zhDynBytes)
+      if (-not $idxHtml.Contains("zh-CN:$expBase12.$expDyn12")) { throw "index.html data-i18n-catalogs 未写入精确 12+12 哈希: $idxHtml" }
+      if (([regex]::Matches($idxHtml, '"zh-CN"\]')).Count -ne 2) { throw "index.html 两处语言白名单未全部注入: $idxHtml" }
+
+      $cvOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'assets/v1/cebcee31a-test.js'))
+      $yrOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'assets/v1/c12f1cf7e-test.js'))
+      if (-not $cvOut.Contains('"zh-CN":{name:"Chinese (Simplified)",localName:"简体中文"}')) { throw "cv 静态表未注入 zh-CN: $cvOut" }
+      if (-not $yrOut.Contains('"zh-TW":{name:"Chinese (Traditional, Taiwan)",localName:"繁體中文（台灣）"}')) { throw "Yr 静态表未注入 zh-TW: $yrOut" }
+
+      $ionEnAfter = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'i18n/en-US.json')) | ConvertFrom-Json
+      if ($ionEnAfter.'+0zv6gS/c6' -ne 'Image') { throw '19.x 模式不应污染 ion-dist/i18n/en-US.json！' }
+
+      $zhDynObj = [Text.Encoding]::UTF8.GetString($zhDynBytes) | ConvertFrom-Json
+      if (-not $zhDynObj.'5nUga8tagy') { throw 'dynamic/zh-CN.json 缺失 19.x 新增键兜底！' }
+
+      $connectOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'frame-connect.html'))
+      $manageOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'frame-manage.html'))
+      if (-not $connectOut.Contains('<title>连接</title>') -or -not $manageOut.Contains('<title>共享</title>')) { throw 'frame-connect/manage 标题未汉化' }
+
+      $fsChunkAfter = Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'assets/v1/frame-shell-test.js'
+      $fsManAfter = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'ion-dist.asar') $ionP 'frame-shell.files.json')) | ConvertFrom-Json
+      $sha = [Security.Cryptography.SHA256]::Create()
+      $expFsChunkSha = [BitConverter]::ToString($sha.ComputeHash($fsChunkAfter)).Replace('-', '').ToLowerInvariant()
+      if ($fsManAfter.'/assets/v1/frame-shell-test.js' -ne $expFsChunkSha) { throw 'frame-shell.files.json 未重算修改脚本哈希！' }
+
+      # 校验 app.asar：3 处激活补丁、tier_1 静态标题、授权窗、0 德语泄漏、en-US 保持干净、Design & Slides
+      $appP = Read-AsarHeaderFromFile (Join-Path $resDir 'app.asar')
+      $gatedOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/build/index.chunk-BAcBb4Uo.js'))
+      if (-not $gatedOut.Contains('.zh-Hans.zh-Hant.zh-CN.zh-TW.zh-HK".split(".")')) { throw "PATCH-APP-1 未生效: $gatedOut" }
+
+      $mainOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/build/index.chunk-ChZLEha3.js'))
+      if (-not $mainOut.Contains('locale:c?.locale??"zh-CN",growthbook:')) { throw "PATCH-APP-2 未生效: $mainOut" }
+      if (-not $mainOut.Contains(',id:"id-ID",zh:"zh-CN"}')) { throw "PATCH-APP-3 未生效: $mainOut" }
+
+      $tier1Out = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/build/index.chunk-static.js'))
+      if (-not $tier1Out.Contains('label:"窗口"') -or -not $tier1Out.Contains('label:"全屏"') -or
+          -not $tier1Out.Contains('title:"文件夹访问请求"') -or -not $tier1Out.Contains('title:"文件访问请求"') -or
+          -not $tier1Out.Contains('title:"Claude 工作区磁盘空间即将耗尽"') -or -not $tier1Out.Contains('dialog.showErrorBox("Claude Desktop 启动失败"') -or
+          -not $tier1Out.Contains('\`Allow Claude to \${o} this file?\`')) {
+        throw "tier_1 静态锚点或动态模板红线校验失败: $tier1Out"
+      }
+
+      $cHtmlOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/renderer/local_exec_consent/localExecConsent.html'))
+      $cJsOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/renderer/local_exec_consent/assets/main-CWEwRd2r.js'))
+      $vHtmlOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP '.vite/renderer/file_viewer/fileViewer.html'))
+      if (-not $cHtmlOut.Contains('断开连接会清除此设备上已存储的该连接器凭据。') -or -not $cHtmlOut.Contains('>取消</button>')) { throw "localExecConsent.html 未汉化: $cHtmlOut" }
+      if (-not $cJsOut.Contains('title:"应用来自你所在组织的设置？"') -or -not $cJsOut.Contains('\`Disconnect from \${e.connectorName}?\`')) { throw "local_exec_consent JS 汉化或动态模板保护失败: $cJsOut" }
+      if (-not $vHtmlOut.Contains('<title>预览</title>')) { throw "fileViewer.html 标题未汉化" }
+
+      $appEnAfter = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/i18n/en-US.json')) | ConvertFrom-Json
+      if ($appEnAfter.File -ne 'File') { throw '19.x 主进程模式不应污染 app.asar/resources/i18n/en-US.json！' }
+
+      $appFsSlice = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/shell/i18n/frame-shell/zh-CN.json')) | ConvertFrom-Json
+      if ($appFsSlice.ESGGdCzpFr -ne '包含之后受邀的访客。' -or $appFsSlice.JALmXV2vGl -ne '永不' -or $appFsSlice.'pP3ugdc+X2' -ne '公开链接与访客访问截止时间') {
+        throw 'Frame Shell 4 个新增独占键未正确补齐！'
+      }
+      if ($null -ne $appFsSlice.PSObject.Properties['unknownGermanOnlyKey']) {
+        throw 'Frame Shell 绝不能泄漏未知德语原文键！'
+      }
+
+      # Design & Slides 制品编辑器切片核验
+      $designSlice = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/types/design/artifact-type/i18n/zh-CN.js')) | ConvertFrom-Json
+      if ($designSlice.aa11bb -ne '画布草稿' -or $null -ne $designSlice.PSObject.Properties['cc22dd']) { throw 'Design 切片投影异常或泄漏德语' }
+      $designHtmlOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/types/design/index.html'))
+      if (-not $designHtmlOut.Contains('artifact-type/i18n/zh-CN.js') -or -not $designHtmlOut.Contains(',"pt-BR","zh-CN"]') -or -not $designHtmlOut.Contains('>正在加载…</p>')) {
+        throw "Design index.html 注入失败: $designHtmlOut"
+      }
+      $designThumbOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/types/design/artifact-type/thumbnail/thumbnail.json')) | ConvertFrom-Json
+      if (-not ($designThumbOut.captureOmits -contains 'artifact-type/i18n/zh-CN.js')) { throw 'Design thumbnail.json captureOmits 未追加 zh-CN.js' }
+
+      $slidesHtmlOut = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appP 'resources/frame/types/slides/index.html'))
+      if (-not $slidesHtmlOut.Contains('<title>幻灯片</title>') -or -not $slidesHtmlOut.Contains(',"pt-BR","zh-CN"]')) {
+        throw "Slides index.html 注入失败: $slidesHtmlOut"
+      }
+
+      # 2. 二次幂等重跑验证：app.asar 必须 NeedsWrite == false！
+      $planIdem = [ClaudeZh.ZeroDiskAsarEngine]::PrepareDesktopShellPatch((Join-Path $resDir 'app.asar'), (Join-Path $resDir 'zh-CN.json'), 'zh-CN', $packCn['Frontend'], $null, $ftCn)
+      if ($planIdem.NeedsWrite) { throw 'app.asar 19.x 二次幂等重跑不应触发 NeedsWrite！' }
+
+      # 3. 切换语言到 zh-TW 验证 u5o / qMe / Design / Slides / index.html 原地切换无残留 zh-CN
+      Invoke-ZeroDiskFrontendPatch $target $packTw 'zh-TW'
+      Patch-DesktopShellLocale $resDir 'zh-TW' -DeferIntegritySync -FrontendPackPath $packTw['Frontend'] -FrameTypesPackPath $ftTw
+      $appPTw = Read-AsarHeaderFromFile (Join-Path $resDir 'app.asar')
+      $mainTw = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appPTw '.vite/build/index.chunk-ChZLEha3.js'))
+      if (-not $mainTw.Contains('locale:c?.locale??"zh-TW",growthbook:') -or -not $mainTw.Contains(',id:"id-ID",zh:"zh-TW"}')) {
+        throw "切语 zh-TW 后主进程激活补丁未原地更新: $mainTw"
+      }
+      $slidesTw = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes (Join-Path $resDir 'app.asar') $appPTw 'resources/frame/types/slides/index.html'))
+      if ($slidesTw.Contains('zh-CN') -or -not $slidesTw.Contains('<title>簡報</title>') -or -not $slidesTw.Contains(',"pt-BR","zh-TW"]')) {
+        throw "切语 zh-TW 后 Slides index.html 残留旧语种: $slidesTw"
+      }
+
+      Write-Output 'V19_FULL_ACTIVATION_OK=1'
+    `;
+
+    const res = runPsScript(psCode);
+    assert.equal(res.status, 0, `19.x 全链路激活单测失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /V19_FULL_ACTIVATION_OK=1/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("视窗真实用户目录发现（Claude-3p/Claude-Data/跳过已迁出墓碑）、账号设置同步与 locale-rollback-state 精准回退", { skip: process.platform !== "win32" }, async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "claude-locale-sync-"));
+  try {
+    const fakeLocal = join(tempRoot, "AppData", "Local");
+    const fakeRoaming = join(tempRoot, "AppData", "Roaming");
+    const fakeRes = join(tempRoot, "app", "resources");
+
+    // 1. 活跃 3P 目录（含 config.json + cowork_account_settings.json + 禁止触碰的 LevelDB 哨兵文件）
+    const dir3p = join(fakeLocal, "Claude-3p");
+    const sessDir = join(dir3p, "local-agent-mode-sessions", "6527d311", "00000000");
+    const lvlDir = join(dir3p, "Local Storage", "leveldb");
+    await mkdir(sessDir, { recursive: true });
+    await mkdir(lvlDir, { recursive: true });
+    await writeFile(join(dir3p, "config.json"), JSON.stringify({ updaterLastSeenVersion: "19.28495.1", locale: "en-US", nested: { keep: [1, 2] } }), "utf8");
+    await writeFile(join(sessDir, "cowork_account_settings.json"), JSON.stringify({ __account_profile: { avatar: "blue" }, __created_at: 123456 }), "utf8");
+    const sentinelLevelDb = join(lvlDir, "CURRENT");
+    await writeFile(sentinelLevelDb, "MANIFEST-000001\n", "utf8");
+
+    // 2. 活跃 1P 迁出目录（原有官方 1P zh-Hans，卸载必须精准还原回 zh-Hans！）
+    const dir1pData = join(fakeLocal, "Claude-Data", "claude_pzs8sxrjxfjjc");
+    await mkdir(dir1pData, { recursive: true });
+    await writeFile(join(dir1pData, "config.json"), JSON.stringify({ locale: "zh-Hans", keep1p: true }), "utf8");
+
+    // 3. 已迁出的旧 MSIX 虚拟目录（含 .user-data-left.* 墓碑，必须跳过！）
+    const dirMigrated = join(fakeLocal, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude");
+    await mkdir(dirMigrated, { recursive: true });
+    await writeFile(join(dirMigrated, ".user-data-left.claude_pzs8sxrjxfjjc"), '{"v":1}', "utf8");
+    await writeFile(join(dirMigrated, "config.json"), JSON.stringify({ locale: "stale" }), "utf8");
+
+    await mkdir(fakeRoaming, { recursive: true });
+    await mkdir(fakeRes, { recursive: true });
+
+    const psCode = `
+      ${psLoadHelperSnippet([
+        "Initialize-ClaudeZhFastEngine",
+        "Get-BackupRoot",
+        "Get-ClaudeAppxPackages",
+        "Test-ClaudeUserDataMigratedAway",
+        "Get-ClaudeUserDataRoots",
+        "Get-ClaudeConfigPaths",
+        "Resolve-LocaleRollbackStatePath",
+        "Get-CoworkAccountSettingsFiles",
+        "Write-FastJsonAtomic",
+        "Set-ClaudeLocale",
+        "Restore-ClaudeLocale",
+      ])}
+      [void](Initialize-ClaudeZhFastEngine)
+
+      $env:LOCALAPPDATA = '${fakeLocal.replaceAll("'", "''")}'
+      $env:APPDATA = '${fakeRoaming.replaceAll("'", "''")}'
+      $env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA = ''
+      $env:CLAUDE_ZH_ORIGINAL_APPDATA = ''
+      $env:CLAUDE_ZH_ORIGINAL_USER_PROFILE = ''
+
+      $resDir = '${fakeRes.replaceAll("'", "''")}'
+      $roots = @(Get-ClaudeUserDataRoots)
+      if ($roots.Count -ne 2) { throw "应只命中 2 个活跃目录（Claude-3p 与 Claude-Data），实际: $($roots -join '; ')" }
+      foreach ($r in $roots) {
+        if ($r.Contains('LocalCache')) { throw "已迁出留有墓碑文件的目录不应被选中: $r" }
+      }
+
+      # 安装 zh-CN -> 再切语 zh-TW（验证首次原始快照不被覆盖）
+      Set-ClaudeLocale 'zh-CN' -ResourcesPath $resDir
+      $cfg3p = [IO.File]::ReadAllText('${join(dir3p, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      $acct3p = [IO.File]::ReadAllText('${join(sessDir, "cowork_account_settings.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($cfg3p.locale -ne 'zh-CN' -or $cfg3p.updaterLastSeenVersion -ne '19.28495.1') { throw '3P config.json 写入或字段保留失败' }
+      if ($acct3p.__account_profile.locale -ne 'zh-CN' -or $acct3p.__account_profile.avatar -ne 'blue' -or $acct3p.__created_at -ne 123456) { throw 'cowork_account_settings.json 写入或字段保留失败' }
+
+      $staleCfg = [IO.File]::ReadAllText('${join(dirMigrated, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($staleCfg.locale -ne 'stale') { throw '已迁出目录 config.json 不应被修改！' }
+
+      Set-ClaudeLocale 'zh-TW' -ResourcesPath $resDir
+      $acct3pTw = [IO.File]::ReadAllText('${join(sessDir, "cowork_account_settings.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($acct3pTw.__account_profile.locale -ne 'zh-TW') { throw '切语 zh-TW 未更新 cowork_account_settings.json' }
+
+      # 卸载精准还原
+      Restore-ClaudeLocale -ResourcesPath $resDir
+      $cfg3pAfter = [IO.File]::ReadAllText('${join(dir3p, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      $cfg1pAfter = [IO.File]::ReadAllText('${join(dir1pData, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      $acct3pAfter = [IO.File]::ReadAllText('${join(sessDir, "cowork_account_settings.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($cfg3pAfter.locale -ne 'en-US') { throw "3P config.json 未精准还原回 en-US: $($cfg3pAfter.locale)" }
+      if ($cfg1pAfter.locale -ne 'zh-Hans') { throw "1P Claude-Data config.json 未精准还原回 zh-Hans: $($cfg1pAfter.locale)" }
+      if ($null -ne $acct3pAfter.__account_profile.PSObject.Properties['locale'] -or $acct3pAfter.__account_profile.avatar -ne 'blue') {
+        throw '安装前无 locale 键的 cowork_account_settings.json 卸载后应精准移除该键且保留其他字段'
+      }
+
+      # 无快照兜底：设 3P 为 zh-CN，保留 1P 为 zh-Hans，验证兜底还原不伤 1P zh-Hans
+      $cfg3pAfter.locale = 'zh-CN'
+      [IO.File]::WriteAllText('${join(dir3p, "config.json").replaceAll("'", "''")}', ($cfg3pAfter | ConvertTo-Json -Depth 10), $Utf8NoBom)
+      Restore-ClaudeLocale -ResourcesPath $resDir
+      $cfg3pFb = [IO.File]::ReadAllText('${join(dir3p, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      $cfg1pFb = [IO.File]::ReadAllText('${join(dir1pData, "config.json").replaceAll("'", "''")}', [Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($cfg3pFb.locale -ne 'en-US' -or $cfg1pFb.locale -ne 'zh-Hans') { throw '无快照安全回退逻辑错误（误伤 1P zh-Hans 或未还原 3P zh-CN）' }
+
+      Write-Output 'WIN_LOCALE_SYNC_ROLLBACK_OK=1'
+    `;
+
+    const res = runPsScript(psCode);
+    assert.equal(res.status, 0, `视窗目录同步与回退单测失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /WIN_LOCALE_SYNC_ROLLBACK_OK=1/);
+    assert.equal(await readFile(sentinelLevelDb, "utf8"), "MANIFEST-000001\n", "严禁触碰 Local Storage LevelDB 文件");
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

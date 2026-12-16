@@ -289,9 +289,10 @@ function assertKeySetAligned(baseLabel, baseKeys, targetLabel, targetKeys) {
   );
 }
 
-test("三语前端、桌面、硬编码与斜杠命令词库编码纯换行无空值且键集合完全对齐", async () => {
-  // 1. 校验三语前端与桌面主词库
-  for (const prefix of ["frontend", "desktop"]) {
+test("三语前端、桌面、动态、制品编辑器、硬编码与斜杠命令词库编码纯换行无空值且键集合完全对齐", async () => {
+  // 1. 校验三语前端、桌面、动态与制品编辑器（Design/Slides）主词库
+  const keyCountByPrefix = {};
+  for (const prefix of ["frontend", "desktop", "dynamic", "frame-types"]) {
     const loaded = {};
     for (const lang of LOCALES) {
       const fileName = `${prefix}-${lang}.json`;
@@ -316,7 +317,10 @@ test("三语前端、桌面、硬编码与斜杠命令词库编码纯换行无�
     }
     assertKeySetAligned(`${prefix}-zh-CN.json`, loaded["zh-CN"], `${prefix}-zh-TW.json`, loaded["zh-TW"]);
     assertKeySetAligned(`${prefix}-zh-CN.json`, loaded["zh-CN"], `${prefix}-zh-HK.json`, loaded["zh-HK"]);
+    keyCountByPrefix[prefix] = loaded["zh-CN"].length;
   }
+  assert.ok(keyCountByPrefix["dynamic"] >= 55, `dynamic 词库键数不足，期望 >= 55，实际 ${keyCountByPrefix["dynamic"]}`);
+  assert.ok(keyCountByPrefix["frame-types"] >= 4178, `frame-types 词库键数不足，期望 >= 4178，实际 ${keyCountByPrefix["frame-types"]}`);
 
   // 2. 校验三语硬编码词库数组格式、无重复源键、无空字符串及键集合完全对齐
   const hcKeysByLang = {};
@@ -344,14 +348,14 @@ test("三语前端、桌面、硬编码与斜杠命令词库编码纯换行无�
   assertKeySetAligned("frontend-hardcoded-zh-CN.json", hcKeysByLang["zh-CN"], "frontend-hardcoded-zh-TW.json", hcKeysByLang["zh-TW"]);
   assertKeySetAligned("frontend-hardcoded-zh-CN.json", hcKeysByLang["zh-CN"], "frontend-hardcoded-zh-HK.json", hcKeysByLang["zh-HK"]);
 
-  // 3. 校验三语斜杠命令词表
+  // 3. 校验三语斜杠命令词表（含 126+ 词条完整性、无空值与三语键集严格对齐）
   const { data: slashGlosses } = await readCleanJsonResource("slash-command-glosses.json");
   assert.ok(slashGlosses && typeof slashGlosses === "object" && !Array.isArray(slashGlosses), "slash-command-glosses.json 顶层必须是对象");
   for (const lang of LOCALES) {
     const map = slashGlosses[lang];
     assert.ok(map && typeof map === "object" && !Array.isArray(map), `slash-command-glosses.json 缺少 ${lang} 语言映射`);
     const keys = Object.keys(map);
-    assert.ok(keys.length > 0, `slash-command-glosses.json 中 ${lang} 不能为空`);
+    assert.ok(keys.length >= 126, `slash-command-glosses.json 中 ${lang} 条目数不足，期望 >= 126，实际 ${keys.length}`);
     for (const k of keys) {
       assert.ok(typeof map[k] === "string" && map[k].trim().length > 0, `slash-command-glosses.json [${lang}][${k}] 译文不能为空`);
     }
@@ -360,7 +364,7 @@ test("三语前端、桌面、硬编码与斜杠命令词库编码纯换行无�
   assertKeySetAligned("slash-command-glosses[zh-CN]", Object.keys(slashGlosses["zh-CN"]), "slash-command-glosses[zh-HK]", Object.keys(slashGlosses["zh-HK"]));
 });
 
-test("三语前端与桌面全量词条递归 ICU 语法合法且跨语言变量与富文本标签完全一致", async () => {
+test("三语前端、桌面、动态、制品编辑器与斜杠命令全量词条递归 ICU 语法合法且跨语言变量与富文本标签完全一致", async () => {
   // 解析器自身正反用例防假绿：确保失衡花括号、空参数名、缺失兜底分支等必然报错
   assert.equal(parseIcuMessage("已邀请 {count, plural, =0 {无人} other {# 人}} 到 <link>{org}</link>").error, null);
   assert.equal(parseIcuMessage("转义示例 '{not_a_var}' 与 ''单引号'' 和 {ok}").error, null);
@@ -370,7 +374,7 @@ test("三语前端与桌面全量词条递归 ICU 语法合法且跨语言变量
   assert.notEqual(parseIcuMessage("{n, plural, one {# 个}}").error, null, "复数缺少 other 分支必须报错");
   assert.notEqual(parseIcuMessage("{kind, select, a {甲} other {{broken}").error, null, "嵌套分支缺少右花括号必须报错");
 
-  for (const prefix of ["frontend", "desktop"]) {
+  for (const prefix of ["frontend", "desktop", "dynamic", "frame-types"]) {
     const packs = {};
     for (const lang of LOCALES) {
       packs[lang] = (await readCleanJsonResource(`${prefix}-${lang}.json`)).data;
@@ -418,6 +422,36 @@ test("三语前端与桌面全量词条递归 ICU 语法合法且跨语言变量
       `${prefix} 发现 ${crossLangErrors.length} 条三语占位符/标签不一致，示例:\n${crossLangErrors.slice(0, 10).join("\n")}`
     );
   }
+
+  // 斜杠命令三语词条同样纳入递归 ICU 与富文本标签守卫
+  const { data: slashGlosses } = await readCleanJsonResource("slash-command-glosses.json");
+  const slashSyntaxErrors = [];
+  const slashCrossErrors = [];
+  for (const key of Object.keys(slashGlosses["zh-CN"])) {
+    const cnParsed = parseIcuMessage(slashGlosses["zh-CN"][key]);
+    if (cnParsed.error) {
+      slashSyntaxErrors.push(`slash-command-glosses[zh-CN][${key}]: ${cnParsed.error}`);
+      continue;
+    }
+    const cnSig = formatIcuSignature(cnParsed);
+    const cnTags = extractRichTagSignature(slashGlosses["zh-CN"][key]);
+    for (const lang of ["zh-TW", "zh-HK"]) {
+      const val = slashGlosses[lang][key];
+      const parsed = parseIcuMessage(val);
+      if (parsed.error) {
+        slashSyntaxErrors.push(`slash-command-glosses[${lang}][${key}]: ${parsed.error}`);
+        continue;
+      }
+      if (formatIcuSignature(parsed) !== cnSig) {
+        slashCrossErrors.push(`slash-command-glosses[${lang}][${key}] 占位符/分支签名漂移`);
+      }
+      if (extractRichTagSignature(val) !== cnTags) {
+        slashCrossErrors.push(`slash-command-glosses[${lang}][${key}] 富文本标签漂移`);
+      }
+    }
+  }
+  assert.equal(slashSyntaxErrors.length, 0, `slash-command-glosses 发现 ICU 语法错误:\n${slashSyntaxErrors.slice(0, 10).join("\n")}`);
+  assert.equal(slashCrossErrors.length, 0, `slash-command-glosses 发现三语占位符/标签不一致:\n${slashCrossErrors.slice(0, 10).join("\n")}`);
 });
 
 test("三语硬编码词库遵守外层双引号成对契约与非结构性安全规范", async () => {

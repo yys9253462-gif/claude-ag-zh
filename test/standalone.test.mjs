@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,6 +183,7 @@ test("干净检出缺少 payload.zip 时直接执行 dotnet build 可自动补�
   try {
     await cp(join(repoRoot, "scripts"), join(sandbox, "scripts"), { recursive: true });
     await cp(join(repoRoot, "resources"), join(sandbox, "resources"), { recursive: true });
+    await writeFile(join(sandbox, "resources", "frame-types-zh-CN.json"), '{"aa11bb":"画布草稿"}\n', "utf8");
     await cp(join(repoRoot, "standalone"), join(sandbox, "standalone"), {
       recursive: true,
       filter: (src) => {
@@ -216,6 +217,7 @@ test("干净检出缺少 payload.zip 时直接执行 dotnet build 可自动补�
     const entries = inspectRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     assert.ok(entries.includes("scripts/install_windows.ps1"), "资源压缩包必须包含 Windows 安装脚本");
     assert.ok(entries.some((e) => e.startsWith("resources/") && e.endsWith(".json")), "资源压缩包必须包含语言包 JSON 文件");
+    assert.ok(entries.includes("resources/frame-types-zh-CN.json"), "存在可选制品编辑器词库时资源压缩包必须自动包含 frame-types-zh-CN.json");
   } finally {
     await rm(sandbox, { recursive: true, force: true });
   }
