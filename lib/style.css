@@ -33,3 +33,9 @@ footer { max-width: 840px; margin: auto; padding: 10px 24px 30px; color: var(--m
 .target-tab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; text-align: left; border-radius: 9px; }
 .target-tab.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 .target-tab strong { font-size: 14px; }
+
+.update-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 18px; border: 1px solid #d5a36a; border-radius: 10px; background: color-mix(in srgb, #f7dba8 28%, var(--card)); margin-bottom: 16px; }
+.update-banner-body { flex: 1 1 280px; }
+.update-banner-body p { margin: 4px 0 0; }
+.update-banner-actions { display: flex; align-items: center; gap: 8px; }
+.btn-link { display: inline-block; padding: 7px 12px; border: 1px solid var(--line); border-radius: 7px; text-decoration: none; background: var(--card); color: var(--fg); font-size: 13px; }

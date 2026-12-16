@@ -10,8 +10,11 @@ public sealed class MainForm : Form
     private static readonly Color Ink = Color.FromArgb(47, 40, 42);
     private static readonly Color Muted = Color.FromArgb(124, 111, 107);
     private static readonly Color Accent = Color.FromArgb(184, 86, 65);
+    private static readonly Color BannerBg = Color.FromArgb(255, 248, 236);
+    private static readonly Color BannerBorder = Color.FromArgb(223, 180, 128);
+
     private readonly Label status = new() { Dock = DockStyle.Fill, Text = "准备就绪 · 选择目标应用与语言后开始", Font = new Font("Microsoft YaHei UI", 10F), ForeColor = Ink, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly TextBox log = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9F), BackColor = Color.FromArgb(35, 31, 36), ForeColor = Color.FromArgb(232, 224, 219), BorderStyle = BorderStyle.None };
+    private readonly TextBox log = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(251, 249, 245), ForeColor = Ink, Font = new Font("Consolas", 9.5F) };
     private readonly Button restore = new() { Text = "恢复官方文件", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button close = new() { Text = "退出", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button install = new() { Text = "开始汉化   →", Dock = DockStyle.Fill, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
@@ -20,6 +23,18 @@ public sealed class MainForm : Form
     private readonly ComboBox targetApp = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 240 };
     private readonly ComboBox language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 260 };
     private readonly Label targetHint = new() { AutoSize = true, ForeColor = Muted, Location = new Point(2, 116) };
+
+    // 更新识别与热更新控件
+    private readonly Label versionBadge = new() { AutoSize = true, ForeColor = Muted, Font = new Font("Microsoft YaHei UI", 9F), TextAlign = ContentAlignment.MiddleRight };
+    private readonly Button checkUpdateBtn = new() { Text = "检查更新", AutoSize = false, Size = new Size(92, 32), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink, Font = new Font("Microsoft YaHei UI", 9F) };
+    private readonly Panel updateBannerHost = new() { Dock = DockStyle.Fill, Padding = new Padding(26, 0, 26, 12), BackColor = Background, Visible = false };
+    private readonly Label updateBannerText = new() { Dock = DockStyle.Fill, ForeColor = Ink, Font = new Font("Microsoft YaHei UI", 9.5F), TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Button updatePrimaryBtn = new() { Text = "一键更新资源", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold) };
+    private readonly Button updateDetailBtn = new() { Text = "查看详情", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink, Font = new Font("Microsoft YaHei UI", 9F) };
+    private TableLayoutPanel rootLayout = null!;
+    private RowStyle updateBannerRow = null!;
+    private UpdateCheckResult? lastUpdateCheck;
+    private bool checkingUpdate;
     private bool busy;
 
     public MainForm()
@@ -33,40 +48,224 @@ public sealed class MainForm : Form
         Icon = AppIcon.Create();
         ShowIcon = true;
 
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(0) };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 200));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
-        Controls.Add(root);
-        root.Controls.Add(Header(), 0, 0);
-        root.Controls.Add(LanguageCard(), 0, 1);
-        root.Controls.Add(LogCard(), 0, 2);
-        root.Controls.Add(Footer(), 0, 3);
+        updateBannerRow = new RowStyle(SizeType.Absolute, 0);
+        rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(0) };
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
+        rootLayout.RowStyles.Add(updateBannerRow);
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 200));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
+        Controls.Add(rootLayout);
+        rootLayout.Controls.Add(Header(), 0, 0);
+        rootLayout.Controls.Add(BuildUpdateBanner(), 0, 1);
+        rootLayout.Controls.Add(LanguageCard(), 0, 2);
+        rootLayout.Controls.Add(LogCard(), 0, 3);
+        rootLayout.Controls.Add(Footer(), 0, 4);
 
+        RefreshVersionBadge();
         UpdateTargetUI();
 
+        Shown += async (_, _) => await CheckUpdateAsync(silent: true);
         FormClosing += (_, e) =>
         {
             if (!busy) return;
             e.Cancel = true;
-            MessageBox.Show("补丁正在执行，请等待结束后再退出。", "请稍候", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("当前任务正在执行，请等待结束后再退出。", "请稍候", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
     }
 
     private Control Header()
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(30, 24, 30, 10), BackColor = Background };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(30, 24, 26, 10), BackColor = Background };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+
         using var headerIcon = AppIcon.Create(96);
         var icon = new PictureBox { Image = headerIcon.ToBitmap(), Size = new Size(62, 62), SizeMode = PictureBoxSizeMode.Zoom, Anchor = AnchorStyles.Left };
         var titles = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
         titles.Controls.Add(new Label { Text = "Claude Desktop & Antigravity 中文助手", Font = new Font("Microsoft YaHei UI", 19F, FontStyle.Bold), AutoSize = true, ForeColor = Ink });
-        titles.Controls.Add(new Label { Text = "支持双桌面端本地汉化与无损还原  /  独立 Windows 版（零外部依赖）", Font = new Font("Microsoft YaHei UI", 9F), AutoSize = true, ForeColor = Muted, Padding = new Padding(0, 7, 0, 0) });
+        titles.Controls.Add(new Label { Text = "支持双桌面端本地汉化与无损还原  /  独立 Windows 版（支持在线热更）", Font = new Font("Microsoft YaHei UI", 9F), AutoSize = true, ForeColor = Muted, Padding = new Padding(0, 7, 0, 0) });
+
+        var rightBox = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 0), RightToLeft = RightToLeft.Yes };
+        checkUpdateBtn.FlatAppearance.BorderColor = Color.FromArgb(215, 207, 198);
+        checkUpdateBtn.Click += async (_, _) => await CheckUpdateAsync(silent: false);
+        rightBox.Controls.Add(checkUpdateBtn);
+        versionBadge.Padding = new Padding(0, 6, 0, 0);
+        rightBox.Controls.Add(versionBadge);
+
         layout.Controls.Add(icon, 0, 0);
         layout.Controls.Add(titles, 1, 0);
+        layout.Controls.Add(rightBox, 2, 0);
         return layout;
+    }
+
+    private Control BuildUpdateBanner()
+    {
+        var card = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(16, 8, 14, 8), BackColor = BannerBg };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 134));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        card.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BannerBorder, 1);
+            e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+        };
+        updatePrimaryBtn.FlatAppearance.BorderSize = 0;
+        updatePrimaryBtn.Margin = new Padding(8, 2, 0, 2);
+        updateDetailBtn.FlatAppearance.BorderColor = BannerBorder;
+        updateDetailBtn.Margin = new Padding(8, 2, 0, 2);
+
+        updatePrimaryBtn.Click += async (_, _) => await OnUpdatePrimaryActionAsync();
+        updateDetailBtn.Click += (_, _) =>
+        {
+            try { Updater.OpenReleasePage(lastUpdateCheck?.ReleaseUrl); }
+            catch (Exception ex) { AppendLog($"无法打开发布页：{ex.Message}"); }
+        };
+
+        card.Controls.Add(updateBannerText, 0, 0);
+        card.Controls.Add(updatePrimaryBtn, 1, 0);
+        card.Controls.Add(updateDetailBtn, 2, 0);
+        updateBannerHost.Controls.Add(card);
+        return updateBannerHost;
+    }
+
+    private void SetUpdateBannerVisible(bool visible)
+    {
+        updateBannerHost.Visible = visible;
+        updateBannerRow.Height = visible ? 68 : 0;
+    }
+
+    private void RefreshVersionBadge(string? suffix = null)
+    {
+        var (effectiveVer, hotUpdated) = Updater.GetCurrentVersionState();
+        var baseText = hotUpdated ? $"资源 v{effectiveVer}（已热更）" : $"当前版本 v{effectiveVer}";
+        versionBadge.Text = string.IsNullOrWhiteSpace(suffix) ? baseText : $"{baseText} · {suffix}";
+    }
+
+    private async Task CheckUpdateAsync(bool silent)
+    {
+        if (checkingUpdate || busy) return;
+        checkingUpdate = true;
+        checkUpdateBtn.Enabled = false;
+        if (!silent)
+        {
+            checkUpdateBtn.Text = "检查中…";
+            status.Text = "正在检查最新汉化资源版本…";
+        }
+        try
+        {
+            var result = await Updater.CheckAsync();
+            lastUpdateCheck = result;
+            if (IsDisposed || Disposing) return;
+
+            if (result.Status == "hot_update_available")
+            {
+                var sizeMb = result.PayloadSize > 0 ? $"{result.PayloadSize / 1024.0 / 1024.0:F1} MB" : "约 8 MB";
+                var summary = result.Notes.Length > 0 ? $" · {result.Notes[0]}" : "";
+                updateBannerText.Text = $"发现新版本 v{result.LatestVersion}（资源包 {sizeMb}，免重下整包）{summary}";
+                updatePrimaryBtn.Text = "一键更新资源";
+                SetUpdateBannerVisible(true);
+                RefreshVersionBadge($"有新版 v{result.LatestVersion}");
+                if (!silent)
+                {
+                    status.Text = result.Message;
+                    AppendLog($"[更新检查] {result.Message}");
+                }
+            }
+            else if (result.Status == "shell_update_required")
+            {
+                updateBannerText.Text = $"发现新版主程序 v{result.LatestVersion}（需更新程序外壳以启用全部新特性）";
+                updatePrimaryBtn.Text = "下载新版程序";
+                SetUpdateBannerVisible(true);
+                RefreshVersionBadge($"需升级 v{result.LatestVersion}");
+                if (!silent)
+                {
+                    status.Text = result.Message;
+                    AppendLog($"[更新检查] {result.Message}");
+                }
+            }
+            else if (result.Status == "up_to_date")
+            {
+                SetUpdateBannerVisible(false);
+                RefreshVersionBadge("已是最新");
+                if (!silent)
+                {
+                    status.Text = result.Message;
+                    AppendLog($"[更新检查] {result.Message}");
+                }
+            }
+            else
+            {
+                RefreshVersionBadge(silent ? null : "未连接");
+                if (!silent)
+                {
+                    status.Text = result.Message;
+                    AppendLog($"[更新检查] {result.Message}");
+                }
+            }
+        }
+        finally
+        {
+            checkingUpdate = false;
+            if (!IsDisposed && !Disposing)
+            {
+                checkUpdateBtn.Text = "检查更新";
+                checkUpdateBtn.Enabled = !busy;
+            }
+        }
+    }
+
+    private async Task OnUpdatePrimaryActionAsync()
+    {
+        if (busy || lastUpdateCheck is null) return;
+        if (lastUpdateCheck.Status == "shell_update_required")
+        {
+            try { Updater.OpenReleasePage(lastUpdateCheck.ReleaseUrl); }
+            catch (Exception ex) { AppendLog($"无法打开发布页：{ex.Message}"); }
+            return;
+        }
+        if (lastUpdateCheck.Status != "hot_update_available" || lastUpdateCheck.Manifest is null) return;
+
+        busy = true;
+        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
+        progress.Style = ProgressBarStyle.Continuous;
+        progress.Value = 0;
+        progress.Visible = true;
+        log.Clear();
+        AppendLog($"开始在线热更新至 v{lastUpdateCheck.LatestVersion}（无需重下整包，将执行 SHA-256 校验）…");
+
+        var reporter = new Progress<(int Percent, string Message)>(p =>
+        {
+            if (IsDisposed || Disposing) return;
+            progress.Value = Math.Clamp(p.Percent, 0, 100);
+            status.Text = p.Message;
+        });
+
+        try
+        {
+            var applied = await Updater.ApplyHotUpdateAsync(lastUpdateCheck.Manifest, reporter);
+            AppendLog($"校验和：{applied.Sha256}");
+            AppendLog($"生效目录：{applied.PayloadRoot}");
+            AppendLog(applied.Message);
+            status.Text = applied.Message;
+            SetUpdateBannerVisible(false);
+            RefreshVersionBadge("已是最新");
+            lastUpdateCheck = null;
+        }
+        catch (Exception ex)
+        {
+            status.Text = "在线更新失败，原有资源不受影响，可继续离线使用。";
+            AppendLog($"[热更新失败] {ex.Message}");
+        }
+        finally
+        {
+            busy = false;
+            progress.Style = ProgressBarStyle.Marquee;
+            progress.Visible = false;
+            install.Enabled = restore.Enabled = targetApp.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = true;
+            UpdateTargetUI();
+        }
     }
 
     private Control LanguageCard()
@@ -76,28 +275,29 @@ public sealed class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37));
 
         var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2, 0, 20, 0) };
-        left.Controls.Add(new Label { Text = "01   选择目标应用与语言", Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold), AutoSize = true, ForeColor = Ink, Location = new Point(2, 0) });
-
-        targetApp.Items.AddRange(["Claude Desktop", "Antigravity（简体中文）"]);
+        left.Controls.Add(new Label { Text = "01   选择目标应用与语言", Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold), ForeColor = Ink, AutoSize = true, Location = new Point(2, 6) });
+        left.Controls.Add(new Label { Text = "目标应用", ForeColor = Muted, AutoSize = true, Location = new Point(2, 42) });
+        targetApp.Items.AddRange(new object[] { "Claude Desktop（桌面端）", "Antigravity（桌面端）" });
         targetApp.SelectedIndex = 0;
-        targetApp.Location = new Point(2, 46);
+        targetApp.Location = new Point(2, 66);
         targetApp.SelectedIndexChanged += (_, _) => UpdateTargetUI();
         left.Controls.Add(targetApp);
 
-        language.Items.AddRange(["简体中文（推荐）  ·  zh-CN", "繁體中文（台灣）  ·  zh-TW", "繁體中文（香港）  ·  zh-HK"]);
+        left.Controls.Add(new Label { Text = "界面语言", ForeColor = Muted, AutoSize = true, Location = new Point(256, 42) });
+        language.Items.AddRange(new object[] { "简体中文（zh-CN）", "繁體中文（台灣 · zh-TW）", "繁體中文（香港 · zh-HK）" });
         language.SelectedIndex = 0;
-        language.Location = new Point(256, 46);
+        language.Location = new Point(256, 66);
         left.Controls.Add(language);
-
         left.Controls.Add(targetHint);
 
-        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 2, 2, 0) };
+        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 18, 2, 0) };
         install.FlatAppearance.BorderSize = 0;
         install.Click += async (_, _) => await RunAsync("install");
+        install.Dock = DockStyle.Top;
         right.Controls.Add(install);
-        install.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        install.Location = new Point(16, 4);
-        ownership.Location = new Point(16, 62);
+        ownership.Dock = DockStyle.None;
+        ownership.Location = new Point(2, 78);
+        ownership.Width = 310;
         ownership.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         ownership.Height = 60;
         right.Controls.Add(ownership);
@@ -129,7 +329,7 @@ public sealed class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        layout.Controls.Add(new Label { Text = "本地补丁 · 保留备份 · 无需 Magpie 或 Python", ForeColor = Muted, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+        layout.Controls.Add(new Label { Text = "本地补丁 · 保留备份 · 在线热更自动校验 SHA-256", ForeColor = Muted, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         layout.Controls.Add(restore, 1, 0);
         layout.Controls.Add(close, 2, 0);
         restore.Margin = close.Margin = new Padding(8, 0, 0, 0);
@@ -195,11 +395,15 @@ public sealed class MainForm : Form
         }
 
         busy = true;
-        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = ownership.Enabled = false;
+        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
+        progress.Style = ProgressBarStyle.Marquee;
         progress.Visible = true;
         status.Text = action == "install" ? $"正在为 {TargetName} 安装{LanguageName}，请稍候…" : $"正在恢复 {TargetName} 官方文件…";
         log.Clear();
-        AppendLog(action == "install" ? $"开始：检测 {TargetName} 并安装{LanguageName}（{LanguageCode}）。" : $"开始：为 {TargetName} 恢复官方文件。");
+        var (effectiveVer, hotUpdated) = Updater.GetCurrentVersionState();
+        AppendLog(action == "install"
+            ? $"开始：使用 v{effectiveVer}{(hotUpdated ? "（热更资源）" : "")} 检测 {TargetName} 并安装{LanguageName}（{LanguageCode}）。"
+            : $"开始：为 {TargetName} 恢复官方文件。");
         var payloadRoot = Installer.PayloadRoot;
         try
         {
@@ -223,7 +427,7 @@ public sealed class MainForm : Form
         {
             busy = false;
             progress.Visible = false;
-            install.Enabled = restore.Enabled = targetApp.Enabled = true;
+            install.Enabled = restore.Enabled = targetApp.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = true;
             UpdateTargetUI();
         }
     }

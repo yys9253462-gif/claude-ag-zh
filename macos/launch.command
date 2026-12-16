@@ -5,11 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 CLAUDE_PATCHER="$ROOT/scripts/patch_claude_zh_cn.py"
 AG_PATCHER="$ROOT/scripts/patch_antigravity_macos.py"
+UPDATER="$ROOT/scripts/updater.py"
 
 # 只读资源自检模式：绝不修改或关闭本机任何应用。
 if [ "${1:-}" = "--check" ]; then
     test -f "$CLAUDE_PATCHER"
     test -f "$AG_PATCHER"
+    test -f "$UPDATER"
     test -f "$ROOT/scripts/LICENSE"
     for lang in zh-CN zh-TW zh-HK; do
         test -f "$ROOT/resources/frontend-$lang.json"
@@ -43,13 +45,67 @@ fi
 
 /bin/bash "$0" --check
 
+# 若本地已通过 SHA-256 校验并热更新过更高版本资源，自动优先使用热更目录
+ACTIVE_ROOT="$ROOT"
+RESOLVED_ROOT="$("$PYTHON" -I "$UPDATER" --resolve-root --bundled-root "$ROOT" 2>/dev/null || printf '%s' "$ROOT")"
+if [ -n "$RESOLVED_ROOT" ] && [ -f "$RESOLVED_ROOT/scripts/patch_claude_zh_cn.py" ] && [ -f "$RESOLVED_ROOT/scripts/patch_antigravity_macos.py" ]; then
+    ACTIVE_ROOT="$RESOLVED_ROOT"
+    CLAUDE_PATCHER="$ACTIVE_ROOT/scripts/patch_claude_zh_cn.py"
+    AG_PATCHER="$ACTIVE_ROOT/scripts/patch_antigravity_macos.py"
+fi
+
 # 用户取消操作均在请求权限与关闭应用之前完成。
 CHOICE="$(/usr/bin/osascript <<'APPLESCRIPT'
-set selected to choose from list {"Antigravity · 简体中文（含蜂群与全部斜杠命令）", "Antigravity · 恢复官方原版（使用备份）", "Claude Desktop · 简体中文（zh-CN）", "Claude Desktop · 繁體中文（台灣 · zh-TW）", "Claude Desktop · 繁體中文（香港 · zh-HK）", "Claude Desktop · 恢复官方原版（使用备份）"} with title "Claude & Antigravity 中文助手 0.9.0" with prompt "请选择目标应用及操作，然后点击「下一步」。此时不会修改任何应用。" default items {"Antigravity · 简体中文（含蜂群与全部斜杠命令）"} OK button name "下一步" cancel button name "取消"
+set selected to choose from list {"Antigravity · 简体中文（含蜂群与全部斜杠命令）", "Antigravity · 恢复官方原版（使用备份）", "Claude Desktop · 简体中文（zh-CN）", "Claude Desktop · 繁體中文（台灣 · zh-TW）", "Claude Desktop · 繁體中文（香港 · zh-HK）", "Claude Desktop · 恢复官方原版（使用备份）", "检查并在线更新汉化资源（约 8 兆，免重下整包）"} with title "Claude & Antigravity 中文助手 0.10.0" with prompt "请选择目标应用及操作，然后点击「下一步」。此时不会修改任何应用。" default items {"Antigravity · 简体中文（含蜂群与全部斜杠命令）"} OK button name "下一步" cancel button name "取消"
 if selected is false then return "cancel"
 return item 1 of selected
 APPLESCRIPT
 )" || exit 0
+
+if [ "$CHOICE" = "检查并在线更新汉化资源（约 8 兆，免重下整包）" ]; then
+    printf '%s
+' '正在检查最新汉化资源版本…'
+    CHECK_JSON="$("$PYTHON" -I "$UPDATER" --check --bundled-root "$ROOT" --json || true)"
+    STATUS="$("$PYTHON" -I -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("status","error"))' "$CHECK_JSON" 2>/dev/null || printf 'error')"
+    MSG="$("$PYTHON" -I -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("message","检查失败"))' "$CHECK_JSON" 2>/dev/null || printf '检查更新失败。')"
+    REL_URL="$("$PYTHON" -I -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("release_url") or "")' "$CHECK_JSON" 2>/dev/null || printf '')"
+    printf '%s
+' "$MSG"
+    if [ "$STATUS" = "hot_update_available" ]; then
+        CONFIRM_UP="$(/usr/bin/osascript - "$MSG" <<'APPLESCRIPT' 2>/dev/null || printf 'cancel'
+on run argv
+    set msg to item 1 of argv
+    display dialog (msg & return & return & "将下载载荷包并执行 SHA-256 校验，不会修改本工具本体。是否立即更新？") with title "在线热更新汉化资源" buttons {"暂不更新", "立即更新"} default button "立即更新" cancel button "暂不更新"
+end run
+APPLESCRIPT
+)"
+        if [ "$CONFIRM_UP" != "cancel" ]; then
+            "$PYTHON" -I "$UPDATER" --apply --bundled-root "$ROOT"
+            /usr/bin/osascript -e 'display dialog "汉化资源已在线热更新完成，重新打开本助手即可直接使用最新词库与脚本。" with title "更新完成" buttons {"知道了"} default button "知道了"' >/dev/null || true
+        fi
+    elif [ "$STATUS" = "shell_update_required" ]; then
+        OPEN_DL="$(/usr/bin/osascript - "$MSG" <<'APPLESCRIPT' 2>/dev/null || printf 'cancel'
+on run argv
+    set msg to item 1 of argv
+    display dialog msg with title "需要下载新版主程序" buttons {"暂不", "前往下载页"} default button "前往下载页" cancel button "暂不"
+end run
+APPLESCRIPT
+)"
+        if [ "$OPEN_DL" != "cancel" ] && [ -n "$REL_URL" ]; then
+            case "$REL_URL" in
+                https://github.com/*) /usr/bin/open "$REL_URL" ;;
+            esac
+        fi
+    else
+        /usr/bin/osascript - "$MSG" <<'APPLESCRIPT' >/dev/null || true
+on run argv
+    set msg to item 1 of argv
+    display dialog msg with title "检查更新" buttons {"知道了"} default button "知道了"
+end run
+APPLESCRIPT
+    fi
+    exit 0
+fi
 
 case "$CHOICE" in
     'Antigravity · 简体中文（含蜂群与全部斜杠命令）')
@@ -145,7 +201,7 @@ fi
 
 set +e
 if [ "$TARGET" = "antigravity" ]; then
-    AG_ARGS=(--app "$APP" --resources-dir "$ROOT/resources/antigravity")
+    AG_ARGS=(--app "$APP" --resources-dir "$ACTIVE_ROOT/resources/antigravity")
     if [ "$ACTION" = "restore" ]; then
         AG_ARGS+=(--restore)
     fi

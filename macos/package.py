@@ -13,10 +13,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 BUNDLE = "ClaudeDesktop-ZH-CN.app"
 PREFIX = f"ClaudeDesktop-ZH-CN-macOS-{VERSION}"
-FIXED_ZIP_TIME = (2026, 12, 6, 0, 0, 0)
+FIXED_ZIP_TIME = (2026, 12, 16, 0, 0, 0)
 
 
 def build_package(output_dir: Path | None = None) -> tuple[Path, str, int]:
@@ -53,6 +53,7 @@ exec /usr/bin/open -a Terminal "$CONTENTS/Resources/launch.command"
     add(f"{payload}/launch.command", (ROOT / "macos/launch.command").read_bytes(), executable=True)
     add(f"{payload}/scripts/patch_claude_zh_cn.py", (ROOT / "scripts/patch_claude_zh_cn.py").read_bytes())
     add(f"{payload}/scripts/patch_antigravity_macos.py", (ROOT / "scripts/patch_antigravity_macos.py").read_bytes(), executable=True)
+    add(f"{payload}/scripts/updater.py", (ROOT / "macos/updater.py").read_bytes(), executable=True)
     add(f"{payload}/scripts/LICENSE", (ROOT / "scripts/LICENSE").read_bytes())
 
     # 打包 Claude Desktop 三语资源
@@ -60,7 +61,7 @@ exec /usr/bin/open -a Terminal "$CONTENTS/Resources/launch.command"
         if path.is_file():
             add(f"{payload}/resources/{path.name}", path.read_bytes())
 
-    # 打包 Antigravity 全部 v0.9.0 汉化资源（主界面、菜单、蜂群边车、斜杠命令与上游许可）
+    # 打包 Antigravity 全部 v0.10.0 汉化资源（主界面、菜单、蜂群边车、斜杠命令与上游许可）
     ag_dir = ROOT / "resources" / "antigravity"
     for path in sorted(ag_dir.iterdir()):
         if path.is_file():

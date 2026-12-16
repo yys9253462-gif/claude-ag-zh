@@ -10,7 +10,7 @@ const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PYTHON = process.platform === "win32" ? "python" : "python3";
 
 function runPython(code, extraArgs = []) {
-  return spawnSync(PYTHON, ["-I", "-X", "utf8", "-c", code, ...extraArgs], {
+  return spawnSync(PYTHON, ["-I", "-B", "-X", "utf8", "-c", code, ...extraArgs], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   });
@@ -209,7 +209,7 @@ raise SystemExit("Expected SystemExit for path traversal!")
   }
 });
 
-test("macOS 0.9.0 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
+test("macOS 0.10.0 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
   const tempDir = await mkdtemp(join(tmpdir(), "ag-macos-pkg-"));
   try {
     const pyScript = `
@@ -233,6 +233,7 @@ required_exec = [
     f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/MacOS/ClaudeZhLauncher",
     f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/launch.command",
     f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/scripts/patch_antigravity_macos.py",
+    f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/scripts/updater.py",
 ]
 required_files = [
     f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/scripts/patch_claude_zh_cn.py",
@@ -255,7 +256,7 @@ with zipfile.ZipFile(zip1) as zf:
     launch_bytes = zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/launch.command")
     assert b"\\r" not in launch_bytes, "launch.command must use LF line endings"
     plist = plistlib.loads(zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Info.plist"))
-    assert plist["CFBundleShortVersionString"] == "0.9.0"
+    assert plist["CFBundleShortVersionString"] == "0.10.0"
 
 print(f"MACOS_PKG_OK sha={sha1} files={cnt1}")
 `;

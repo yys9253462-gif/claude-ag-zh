@@ -13,11 +13,21 @@ public static class Installer
     private static readonly object PayloadSync = new();
     private static string? cachedPayloadRoot;
 
+    internal static bool UseEmbeddedOnlyForSelfTest { get; set; }
+
     public static string PayloadRoot => EnsurePayload();
 
+    public static void ResetPayloadCache()
+    {
+        lock (PayloadSync)
+        {
+            cachedPayloadRoot = null;
+        }
+    }
+
     /// <summary>
-    /// 释放内嵌语言包。用包内容哈希做目录名并缓存路径，采用临时目录原子切换避免并发半残状态，
-    /// 同时顺手清理旧版本残留缓存目录。
+    /// 解析当前生效载荷目录：普通模式优先启用已通过 SHA-256 校验且版本高于内嵌版的热更新目录，
+    /// 否则回退释放内嵌语言包并采用临时目录原子切换避免并发半残状态。
     /// </summary>
     private static string EnsurePayload()
     {
@@ -26,6 +36,12 @@ public static class Installer
             if (cachedPayloadRoot is not null && File.Exists(Path.Combine(cachedPayloadRoot, ".complete")))
             {
                 return cachedPayloadRoot;
+            }
+
+            if (!UseEmbeddedOnlyForSelfTest && Updater.TryResolveActiveHotPayload(out var hotRoot, out _))
+            {
+                cachedPayloadRoot = hotRoot;
+                return hotRoot;
             }
 
             using var resource = typeof(Installer).Assembly.GetManifestResourceStream("ClaudeZhStandalone.payload.zip")

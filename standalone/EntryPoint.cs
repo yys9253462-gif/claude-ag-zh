@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace ClaudeZhStandalone;
 
 internal static class EntryPoint
@@ -8,11 +10,59 @@ internal static class EntryPoint
         if (args.Contains("--self-test"))
         {
             try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+            Installer.UseEmbeddedOnlyForSelfTest = true;
             return SelfTest().GetAwaiter().GetResult();
+        }
+        if (args.Contains("--check-update-json"))
+        {
+            try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+            var check = Updater.CheckAsync().GetAwaiter().GetResult();
+            Console.WriteLine(JsonSerializer.Serialize(check));
+            return check.Status == "error" ? 1 : 0;
+        }
+        if (args.Contains("--apply-update-json"))
+        {
+            try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+            return ApplyUpdateCli().GetAwaiter().GetResult();
         }
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;
+    }
+
+    private static async Task<int> ApplyUpdateCli()
+    {
+        var check = await Updater.CheckAsync();
+        if (check.Status != "hot_update_available" || check.Manifest is null)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                ok = false,
+                status = check.Status,
+                message = check.Message,
+                effective_version = check.EffectiveVersion,
+            }));
+            return check.Status == "up_to_date" ? 0 : 1;
+        }
+        try
+        {
+            var applied = await Updater.ApplyHotUpdateAsync(check.Manifest);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                ok = applied.Ok,
+                version = applied.Version,
+                payload_root = applied.PayloadRoot,
+                active_payload_root = Installer.PayloadRoot,
+                sha256 = applied.Sha256,
+                message = applied.Message,
+            }));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { ok = false, error = ex.Message }));
+            return 1;
+        }
     }
 
     private static async Task<int> SelfTest()

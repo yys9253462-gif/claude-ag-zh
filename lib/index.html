@@ -18,7 +18,18 @@
 
   <section class="notice" id="scope">
     <strong id="scope-title">修改的是这台电脑上的桌面端</strong>
-    <p id="scope-desc">补丁不配置 API、不读取密钥。安装会关闭并重新打开目标应用；当前未对 Claude 4.23118/5.1231 系列及 Antigravity 新版完成全部实机目视验收。</p>
+    <p id="scope-desc">补丁不配置 API、不读取密钥。安装会关闭并重新打开目标应用；支持在线检测并校验 SHA-256 热更新最新词库与脚本。</p>
+  </section>
+
+  <section class="update-banner" id="update-banner" hidden>
+    <div class="update-banner-body">
+      <strong id="update-banner-title">发现新版本汉化资源</strong>
+      <p id="update-banner-text" class="muted"></p>
+    </div>
+    <div class="update-banner-actions">
+      <button class="primary" id="update-apply" type="button">一键更新资源</button>
+      <a class="btn-link" id="update-release-link" href="#" target="_blank" rel="noopener noreferrer" hidden>查看发布页</a>
+    </div>
   </section>
 
   <section class="card">
@@ -35,8 +46,10 @@
       <div><dt>运行平台</dt><dd id="platform">—</dd></div>
       <div><dt id="version-label">客户端版本</dt><dd id="version">—</dd></div>
       <div><dt>安装方式</dt><dd id="kind">—</dd></div>
-      <div><dt>汉化源码</dt><dd id="upstream-source">javaht/claude-desktop-zh-cn · 1.4.23</dd></div>
+      <div><dt>汉化包版本</dt><dd id="pack-version">—</dd></div>
+      <div><dt>汉化源码</dt><dd id="upstream-source">yys9253462-gif/claude-ag-zh</dd></div>
     </dl>
+    <div class="actions"><button id="check-update" type="button">检查更新</button></div>
     <p class="muted" id="detect-message">正在读取本机信息…</p>
   </section>
 

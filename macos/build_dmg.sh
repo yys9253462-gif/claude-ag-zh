@@ -68,6 +68,7 @@ test -x "$MOUNT_DIR/打开中文助手.command"
 test -x "$MOUNT_DIR/ClaudeDesktop-ZH-CN.app/Contents/MacOS/ClaudeZhLauncher"
 test -x "$MOUNT_DIR/ClaudeDesktop-ZH-CN.app/Contents/Resources/launch.command"
 test -x "$MOUNT_DIR/ClaudeDesktop-ZH-CN.app/Contents/Resources/scripts/patch_antigravity_macos.py"
+test -x "$MOUNT_DIR/ClaudeDesktop-ZH-CN.app/Contents/Resources/scripts/updater.py"
 
 /bin/bash -n "$MOUNT_DIR/打开中文助手.command"
 /bin/bash -n "$MOUNT_DIR/ClaudeDesktop-ZH-CN.app/Contents/MacOS/ClaudeZhLauncher"
