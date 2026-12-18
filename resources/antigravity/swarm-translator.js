@@ -1,6 +1,6 @@
 // Antigravity Chinese Localization Engine - Swarm Board
 (() => {
-  const SWARM_ZH_VERSION = 110;
+  const SWARM_ZH_VERSION = 120;
   if (window.__antigravitySwarmZhVersion === SWARM_ZH_VERSION && window.__antigravitySwarmZhObserver) {
     return;
   }
@@ -253,6 +253,17 @@
     "That link isn't allowed here.": '此处不允许打开该链接。',
     'Opening files needs the app.': '需要在桌面应用中打开本地文件。',
     'Click a link in the view to open it.': '请直接点击视图中的链接打开。',
+
+    // v2.41.3 新增频道、配额与成员状态标签
+    'Channel': '频道',
+    'Channels': '频道',
+    'Archived channel': '已归档频道',
+    'Posts in every channel': '所有频道中的公告',
+    'Out of quota': '配额已耗尽',
+    'Stopped': '已停止',
+    'Stuck: no recent progress': '已卡住：近期无进展',
+    'Latest action': '最近操作',
+    'Thinking': '思考中',
   }));
 
   function formatSwarmDuration(raw) {
@@ -337,6 +348,7 @@
     { re: /^Open @(.+)$/, rep: '打开 @$1' },
     { re: /^Open (.+)$/, rep: '打开 $1' },
     { re: /^Exporting (\d+)%$/, rep: '正在导出 $1%' },
+    { re: /^Rendering (.+?)(?:…|\.\.\.)$/, rep: '正在渲染 $1…' },
     { re: /^Exported (.+?)\s+\((.+)\)$/, rep: '已导出 $1（$2）' },
     { re: /^GIF ready \((.+)\) — right-click image to save\.$/, rep: 'GIF 已就绪（$1）—— 右键图片即可保存。' },
     { re: /^Download (.+)$/, rep: '下载 $1' },
@@ -375,6 +387,7 @@
     { re: /^Coordinator\s*·\s*(\d+)\s+of\s+(\d+)\s+done\s*·\s*Needs you$/, rep: '协调者 · 已完成 $1 / $2 · 等待您确认' },
     { re: /^Coordinator\s*·\s*(\d+)\s+of\s+(\d+)\s+done$/, rep: '协调者 · 已完成 $1 / $2' },
     { re: /^The narrator's last step failed:\s*(.+)$/, rep: '叙事者上一步执行失败：$1' },
+    { re: /^The narrator \((.+?)\) was stopped\. Ask the coordinator to add a new one(?:\s*\((.+)\))?\.?$/, fn: (_, name, extra) => extra ? `叙事者（${name}）已停止，请让协调者新增一位叙事者（${extra}）。` : `叙事者（${name}）已停止，请让协调者新增一位叙事者。` },
     { re: /^(.+?)\s*·\s*(\d+)\s+machines?$/, rep: '$1 · $2 台机器' },
     { re: /^(.+?)\s*·\s*reconnecting$/, rep: '$1 · 重连中' },
     { re: /^(.+?)\s*·\s*connecting$/, rep: '$1 · 连接中' },

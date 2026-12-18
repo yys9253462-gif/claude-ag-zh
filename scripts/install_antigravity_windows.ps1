@@ -613,6 +613,7 @@ function Invoke-AntigravityInstall {
         $swarmTargetPath = Join-Path $UnpackedAppDir "dist\swarm-translator.js"
         $trayPath = Join-Path $UnpackedAppDir "dist\tray.js"
         $loadingPath = Join-Path $UnpackedAppDir "dist\loadingOverlay.js"
+        $windowControlsPath = Join-Path $UnpackedAppDir "dist\customWindowControls.js"
 
         Add-IdempotentInjection -FilePath $preloadPath -PayloadContent $domJs -Marker "Antigravity Chinese Localization Engine" -Label "Web UI Injection"
         Add-IdempotentInjection -FilePath $menuPath -PayloadContent $menuJs -Marker "Antigravity Chinese Localization Engine - Menu" -Label "Menu Translator Injection"
@@ -629,6 +630,10 @@ function Invoke-AntigravityInstall {
         Update-TextExact -FilePath $loadingPath -Target "minimize: 'Minimize'" -Replacement "minimize: '最小化'"
         Update-TextExact -FilePath $loadingPath -Target "maximize: 'Maximize'" -Replacement "maximize: '最大化'"
         Update-TextExact -FilePath $loadingPath -Target "close: 'Close'" -Replacement "close: '关闭'"
+        # v2.41+ 窗口控制按钮已抽离至独立模块 dist\customWindowControls.js（同步兼容新旧版本）
+        Update-TextExact -FilePath $windowControlsPath -Target "minimize: 'Minimize'" -Replacement "minimize: '最小化'"
+        Update-TextExact -FilePath $windowControlsPath -Target "maximize: 'Maximize'" -Replacement "maximize: '最大化'"
+        Update-TextExact -FilePath $windowControlsPath -Target "close: 'Close'" -Replacement "close: '关闭'"
         Update-LanguageServerChineseTitles
 
         if (Test-Path -LiteralPath $AsarPath) {

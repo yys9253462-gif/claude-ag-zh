@@ -1334,3 +1334,266 @@ test("Antigravity v2.38.0 原生菜单与系统托盘翻译：覆盖新增项、
   updateItem.click(updateItem);
   assert.deepEqual(invokedActions, ["check", "restart"], "更新切换为重启以应用更新后点击回调同样必须生效");
 });
+
+test("Antigravity v2.41.3 全站主界面静动态词库、4 个新增与更新内置技能及斜杠命令新提示全面回归", async () => {
+  const domCode = await read("resources/antigravity/dom-translator.js");
+  const idx = domCode.lastIndexOf("})();");
+  assert.ok(idx > 0, "dom-translator.js 必须以 IIFE 结尾");
+
+  const noop = () => {};
+  const fakeEl = () => ({
+    style: {},
+    setAttribute: noop,
+    appendChild: noop,
+    addEventListener: noop,
+    querySelectorAll: () => [],
+  });
+  const ctx = vm.createContext({
+    console,
+    setTimeout: noop,
+    clearTimeout: noop,
+    setInterval: noop,
+    clearInterval: noop,
+    requestAnimationFrame: noop,
+    queueMicrotask: noop,
+    window: { addEventListener: noop, location: { href: "https://antigravity.local/", pathname: "/" } },
+    document: {
+      readyState: "loading",
+      addEventListener: noop,
+      documentElement: fakeEl(),
+      body: fakeEl(),
+      createElement: fakeEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createTreeWalker: () => ({ nextNode: () => null }),
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    Element: class {},
+    HTMLElement: class {},
+    CSS: { escape: (s) => s },
+    Map, Set, RegExp, Object, Array, String, Number, Boolean, Math, Date, JSON, Promise, WeakSet, WeakMap,
+  });
+  ctx.window.document = ctx.document;
+  ctx.globalThis = ctx;
+  vm.runInContext(
+    `${domCode.slice(0, idx)}\nglobalThis.__AG_V2413__ = { translateString, exactMap, compiledPatterns };\n})();`,
+    ctx
+  );
+
+  const { translateString, exactMap, compiledPatterns } = ctx.__AG_V2413__;
+  assert.ok(exactMap.size >= 7660, `主界面精确词典应 >= 7660 条，当前 ${exactMap.size}`);
+  assert.ok(compiledPatterns.length >= 1370, `主界面动态正则应 >= 1370 条，当前 ${compiledPatterns.length}`);
+
+  const hasCJK = (s) => /[\u4e00-\u9fff]/.test(s);
+
+  // 1. v2.41.3 代表性新增静态词条覆盖全功能域
+  const staticSamples = [
+    "Expand table",
+    "Creating workspace…",
+    "Code Preview",
+    "Add a plugin",
+    "Reading terminal:",
+    "Side Question",
+    "Computer Use",
+    "Open Remote Control",
+    "Open the Swarm UI",
+    "Cloud automation",
+    "Organization prepaid AI credits are empty",
+    "This page is excluded from computer view",
+  ];
+  for (const s of staticSamples) {
+    const tr = translateString(s);
+    assert.ok(tr !== s && hasCJK(tr), `v2.41.3 静态词条未命中翻译: ${s} -> ${tr}`);
+  }
+
+  // 2. v2.41.3 代表性新增动态占位符模板（多占位符与数字占位符还原验证）
+  const dynamicChecks = [
+    { src: '"report.pdf" exceeds the 25 MB file size limit', mustContain: ["report.pdf", "25"] },
+    { src: "Available AI Credits: 1200", mustContain: ["1200"] },
+    { src: "Enabling Midnight Theme", mustContain: ["Midnight Theme"] },
+    { src: "Open video 2 of 5", mustContain: ["2", "5"] },
+    { src: "Hid ResearchAgent from sidebar", mustContain: ["ResearchAgent"] },
+    { src: "Open Chrome DevTools plugin", mustContain: ["Chrome DevTools"] },
+  ];
+  for (const { src, mustContain } of dynamicChecks) {
+    const tr = translateString(src);
+    assert.ok(tr !== src && hasCJK(tr), `v2.41.3 动态模板未命中翻译: ${src} -> ${tr}`);
+    for (const token of mustContain) {
+      assert.ok(tr.includes(token), `动态模板译文丢失变量值 ${token}: ${src} -> ${tr}`);
+    }
+  }
+
+  // 3. v2.41.3 4 个新增/改写内置技能完整描述 + 斜杠命令新提示（保留命令名原样）
+  const skillAndSlashChecks = [
+    {
+      src: "Configure allowed and denied URLs for the browser subagent (invoked with /browser). Requires Google Chrome.",
+      keep: "/browser",
+    },
+    {
+      src: "Image and media attachments are not supported with /btw in remote conversations",
+      keep: "/btw",
+    },
+    {
+      src: "Create, customize, and package UI theme plugins (color palettes, syntax highlighting, and editor styling). Use when the user wants to create a new theme, customize colors or appearance, tweak an existing theme, or package a theme as a plugin.",
+      keep: null,
+    },
+    {
+      src: "Produces and verifies spreadsheets (.xlsx), documents (.docx), slide decks (.pptx), and PDFs from user requests. Use whenever the user asks to create, edit, format, or convert an Office file or PDF deliverable.",
+      keep: ".xlsx",
+    },
+  ];
+  for (const { src, keep } of skillAndSlashChecks) {
+    const tr = translateString(src);
+    assert.ok(tr !== src && hasCJK(tr), `v2.41.3 技能/命令提示未命中翻译: ${src.slice(0, 60)} -> ${tr}`);
+    if (keep) {
+      assert.ok(tr.includes(keep), `译文必须原样保留关键标识 ${keep}: ${tr}`);
+    }
+  }
+
+  // 4. 专名与高危开发标识保持不误翻
+  for (const keepWord of ["MCP", "OAuth", "Hooks", "Subagent"]) {
+    assert.equal(translateString(keepWord), keepWord, `专名/技术标识 ${keepWord} 不得被误翻`);
+  }
+});
+
+test("Antigravity v2.41.3 蜂群频道与配额新状态、原生菜单新增项与双端 customWindowControls 窗口控件锚点回归", async () => {
+  // 1. 蜂群面板新增频道、配额、停止与渲染动态模板回归
+  const swarmCode = await read("resources/antigravity/swarm-translator.js");
+  const sIdx = swarmCode.lastIndexOf("})();");
+  const noop = () => {};
+  const sCtx = vm.createContext({
+    console,
+    setTimeout: noop,
+    clearTimeout: noop,
+    queueMicrotask: noop,
+    window: { addEventListener: noop },
+    document: { readyState: "loading", addEventListener: noop, documentElement: { lang: "en" }, body: null },
+    MutationObserver: class { observe() {} disconnect() {} },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    Map, Set, RegExp, Object, Array, String, Number, Boolean, Math, Date, JSON, WeakSet, WeakMap,
+  });
+  sCtx.globalThis = sCtx;
+  vm.runInContext(`${swarmCode.slice(0, sIdx)}\nglobalThis.__SW__ = { translateText };\n})();`, sCtx);
+  const { translateText } = sCtx.__SW__;
+
+  const swarmExpected = [
+    ["Channel", "频道"],
+    ["Archived channel", "已归档频道"],
+    ["Posts in every channel", "所有频道中的公告"],
+    ["Out of quota", "配额已耗尽"],
+    ["Stopped", "已停止"],
+    ["Stuck: no recent progress", "已卡住：近期无进展"],
+    ["Latest action", "最近操作"],
+    ["Thinking", "思考中"],
+    ["Rendering swarm-graph.gif…", "正在渲染 swarm-graph.gif…"],
+  ];
+  for (const [en, zh] of swarmExpected) {
+    assert.equal(translateText(en), zh, `蜂群词条 ${en} 译文不符`);
+  }
+  const stoppedNarrator = translateText("The narrator (narrator-1) was stopped. Ask the coordinator to add a new one");
+  assert.ok(stoppedNarrator && stoppedNarrator.includes("narrator-1") && /已停止/.test(stoppedNarrator), `叙事者停止提示未命中: ${stoppedNarrator}`);
+
+  // 2. 原生菜单与托盘新增项回归（Stop all desktop agents / No updates available）
+  const menuCode = await read("resources/antigravity/menu-translator.js");
+  const invoked = [];
+  const fakeUpdater = {
+    updateActions: {
+      "Check for Updates": () => invoked.push("check"),
+      "No updates available": () => invoked.push("none"),
+    },
+  };
+  class FakeMenuItem {
+    constructor(opts = {}) {
+      this._nativeLabel = opts.label || "";
+      this.id = opts.id;
+      this.click = opts.click;
+    }
+    get label() { return this._nativeLabel; }
+    set label(v) { this._nativeLabel = v; }
+  }
+  const fakeMenu = {
+    buildFromTemplate(tpl) {
+      return { items: tpl.map((x) => new FakeMenuItem(x)) };
+    },
+    setApplicationMenu() {},
+    getApplicationMenu() { return null; },
+  };
+  const mCtx = vm.createContext({
+    console,
+    require(id) {
+      if (id === "electron") return { Menu: fakeMenu, MenuItem: FakeMenuItem, Tray: class { setContextMenu() {} } };
+      if (id === "./updater") return fakeUpdater;
+      throw new Error(`unexpected require: ${id}`);
+    },
+    Object, Array, Map, Set, RegExp, String, Boolean, Error,
+  });
+  vm.runInContext(menuCode, mCtx);
+
+  const built = fakeMenu.buildFromTemplate([
+    { label: "Stop all desktop agents" },
+    { id: "check-for-updates", label: "Check for Updates", click(it) { fakeUpdater.updateActions[it.label]?.(); } },
+  ]);
+  assert.equal(built.items[0].label, "停止所有桌面智能体");
+  built.items[1].label = "No updates available";
+  assert.equal(built.items[1].label, "暂无可用更新");
+  built.items[1].click(built.items[1]);
+  assert.deepEqual(invoked, ["none"], "切换至 No updates available 后点击回调必须保持联通");
+
+  // 3. 验证视窗与苹果双端脚本对 v2.41+ dist/customWindowControls.js 锚点精准汉化
+  const tempRoot = await mkdtemp(join(tmpdir(), "ag-v2413-winctrl-"));
+  try {
+    const sampleWinCtrl = "const WINDOW_CONTROL_LABELS = {\n    minimize: 'Minimize',\n    maximize: 'Maximize',\n    close: 'Close',\n};\n";
+    const asarBuf = buildMiniAsar({
+      "preload.js": "console.log('preload');\n",
+      "menu.js": "console.log('menu');\n",
+      "redirects.js": "exports.pluginResponse = function(r) { return r; };\n",
+      "customWindowControls.js": sampleWinCtrl,
+    });
+
+    // 3a) Windows PowerShell 安装器沙箱验证
+    if (process.platform === "win32") {
+      const winApp = join(tempRoot, "win-ag");
+      const winRes = join(winApp, "resources");
+      await mkdir(winRes, { recursive: true });
+      await writeFile(join(winRes, "app.asar"), asarBuf);
+
+      const psRes = spawnSync("powershell.exe", [
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", agScriptPath(),
+        "install", "zh-CN", "-AppDirOverride", winApp, "-SkipLaunch", "-SkipProcessStop",
+      ], { encoding: "utf8" });
+      assert.equal(psRes.status, 0, psRes.stdout + psRes.stderr);
+
+      const patchedCtrl = await readFile(join(winRes, "app", "dist", "customWindowControls.js"), "utf8");
+      assert.ok(patchedCtrl.includes("minimize: '最小化'"), "Windows 端必须汉化 customWindowControls.js 的 Minimize");
+      assert.ok(patchedCtrl.includes("maximize: '最大化'"), "Windows 端必须汉化 customWindowControls.js 的 Maximize");
+      assert.ok(patchedCtrl.includes("close: '关闭'"), "Windows 端必须汉化 customWindowControls.js 的 Close");
+    }
+
+    // 3b) macOS Python 补丁器就地 ASAR 差量修补验证
+    const macAsar = join(tempRoot, "mac-app.asar");
+    await writeFile(macAsar, asarBuf);
+    const pyCheck = `
+import importlib.util, pathlib, sys
+repo = pathlib.Path(sys.argv[1])
+asar_path = pathlib.Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("ag_mac", repo / "scripts" / "patch_antigravity_macos.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+info = mod.patch_asar_in_place(asar_path, repo / "resources" / "antigravity")
+assert "dist/customWindowControls.js" in info["injected"], f"missing injected target: {info['injected']}"
+raw = asar_path.read_bytes()
+hs, _, hdr = mod.core.read_asar_header(raw, asar_path)
+ctrl = mod.core.read_asar_entry(raw, hs, hdr, "dist/customWindowControls.js").decode("utf-8")
+assert "minimize: '最小化'" in ctrl and "maximize: '最大化'" in ctrl and "close: '关闭'" in ctrl, ctrl
+print("MAC_WINCTRL_OK")
+`;
+    const pyBin = process.platform === "win32" ? "python" : "python3";
+    const pyRes = spawnSync(pyBin, ["-I", "-c", pyCheck, fileURLToPath(new URL("..", import.meta.url)), macAsar], { encoding: "utf8" });
+    assert.equal(pyRes.status, 0, pyRes.stdout + pyRes.stderr);
+    assert.match(pyRes.stdout, /MAC_WINCTRL_OK/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

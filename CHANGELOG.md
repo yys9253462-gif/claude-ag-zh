@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 — 2026-12-18
+
+- **全面适配反重力客户端 `Antigravity v2.41.3.0`（官方全站词库总覆盖率跃升至 97.81%）**：
+  - **主界面精确词典与动态正则大幅扩充**：[dom-translator.js](resources/antigravity/dom-translator.js) 精确词典由 6,679 增至 **7,664 条（+985 条）**，动态占位符正则由 502 增至 **1,371 条（+869 条安全锚定无回溯规则）**，官方全站 6,947 条可译消息覆盖率由 69.9% 跃升至 **97.81%**（静态词条覆盖率达 **99.18%**），同步补齐 `document_deliverables`、`theme`、`antigravity-guide`、`automation` 4 个新增与改写内置技能描述及 `/browser`、`/btw` 斜杠新提示，保持专名与技术护栏零误翻。
+  - **蜂群面板升级（`v120`）**：[swarm-translator.js](resources/antigravity/swarm-translator.js) 补齐新版频道机制（`Channel`、`Archived channel`、`Posts in every channel`）、成员配额与停止新状态（`Out of quota`、`Stopped`、`Stuck: no recent progress`、`Latest action`、`Thinking`）、动图渲染中动态模板及叙事者停止重加提示。
+  - **原生菜单与托盘补全**：[menu-translator.js](resources/antigravity/menu-translator.js) 补齐桌面代理托盘 `Stop all desktop agents`（停止所有桌面智能体）与更新检查 `No updates available`（暂无可用更新，纳入双向回调保护）。
+  - **双端窗口控件新锚点适配**：视窗与苹果双端安装器（`install_antigravity_windows.ps1` / `patch_antigravity_macos.py`）同步适配 `v2.41+` 抽离的独立模块 `dist/customWindowControls.js`（最小化 / 最大化 / 关闭按钮），同时保留对旧版 `dist/loadingOverlay.js` 与 `dist/tray.js` 的向后兼容。
+- **质量守卫自动化测试扩充至 75 项并支持 `v0.10.0+` 原地免重启热更新**：新增 2 项 `v2.41.3` 专项测试并通过独立副本反向报红自证与真实 `v2.41.3.0` 沙箱端到端安装/逐字节无损还原验证；热更新清单保持最低外壳兼容 `0.10.0`。
+
 ## 0.11.0 — 2026-12-18
 
 - **彻底根治视窗商店版汉化后偶发打不开问题（四合一稳定性加固，视窗单文件 / 本地网页控制台 / 脚本全同步）**：

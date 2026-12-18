@@ -26,6 +26,8 @@
     'Deny & Stop': '拒绝并停止',
     'Stop': '停止',
     'Stop all agents': '停止所有智能体',
+    'Stop all desktop agents': '停止所有桌面智能体',
+    'No updates available': '暂无可用更新',
     'Connection info…': '连接信息…',
     'Connection info...': '连接信息…'
   };
@@ -49,7 +51,8 @@
     'Check for Updates': '检查更新',
     'Checking for Updates...': '正在检查更新...',
     'Downloading Update...': '正在下载更新...',
-    'Restart to Update': '重启以应用更新'
+    'Restart to Update': '重启以应用更新',
+    'No updates available': '暂无可用更新'
   };
   const updateStepZhToEn = Object.fromEntries(
     Object.entries(updateStepEnToZh).map(([en, zh]) => [zh, en])

@@ -255,6 +255,15 @@ def patch_asar_in_place(asar_path: Path, res_dir: Path) -> dict[str, Any]:
             replacements["dist/loadingOverlay.js"] = loading_new.encode("utf-8")
             injected_targets.append("dist/loadingOverlay.js")
 
+    win_ctrl_src = read_utf8_entry("dist/customWindowControls.js")
+    if win_ctrl_src is not None:
+        win_ctrl_new = apply_exact_replace(win_ctrl_src, "minimize: 'Minimize'", "minimize: '最小化'")
+        win_ctrl_new = apply_exact_replace(win_ctrl_new, "maximize: 'Maximize'", "maximize: '最大化'")
+        win_ctrl_new = apply_exact_replace(win_ctrl_new, "close: 'Close'", "close: '关闭'")
+        if win_ctrl_new != win_ctrl_src:
+            replacements["dist/customWindowControls.js"] = win_ctrl_new.encode("utf-8")
+            injected_targets.append("dist/customWindowControls.js")
+
     new_header = copy.deepcopy(orig_header)
 
     # 确保新增文件（如 dist/swarm-translator.js）已注册进目录树
@@ -530,7 +539,7 @@ def install_antigravity(
 
     state_data = {
         "tool": "claude-ag-zh",
-        "version": "0.11.0",
+        "version": "0.12.0",
         "app_short_version": cur_ver["short"],
         "app_build_version": cur_ver["build"],
         "header_sha256": patch_info["header_sha256"],
