@@ -18,7 +18,8 @@ public sealed class MainForm : Form
     private readonly Button restore = new() { Text = "恢复官方文件", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button close = new() { Text = "退出", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button install = new() { Text = "开始汉化   →", Dock = DockStyle.Fill, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
-    private readonly CheckBox ownership = new() { Text = "需要时接管 WindowsApps 目录所有权（恢复不会自动还原权限）", Dock = DockStyle.Fill, Height = 38, ForeColor = Muted };
+    private readonly CheckBox blockAutoUpdate = new() { Text = "汉化后暂停官方后台自动更新（防更新卡死打不开，卸载自动恢复）", Checked = true, ForeColor = Ink };
+    private readonly CheckBox ownership = new() { Text = "需要时接管 WindowsApps 目录所有权（完成后自动归还系统所有权）", Dock = DockStyle.Fill, Height = 38, ForeColor = Muted };
     private readonly ProgressBar progress = new() { Dock = DockStyle.Bottom, Style = ProgressBarStyle.Marquee, Height = 4, Visible = false };
     private readonly ComboBox targetApp = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 240 };
     private readonly ComboBox language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 260 };
@@ -52,7 +53,7 @@ public sealed class MainForm : Form
         rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(0) };
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
         rootLayout.RowStyles.Add(updateBannerRow);
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 200));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 228));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
         Controls.Add(rootLayout);
@@ -228,7 +229,7 @@ public sealed class MainForm : Form
         if (lastUpdateCheck.Status != "hot_update_available" || lastUpdateCheck.Manifest is null) return;
 
         busy = true;
-        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
+        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = blockAutoUpdate.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
         progress.Style = ProgressBarStyle.Continuous;
         progress.Value = 0;
         progress.Visible = true;
@@ -290,16 +291,22 @@ public sealed class MainForm : Form
         left.Controls.Add(language);
         left.Controls.Add(targetHint);
 
-        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 18, 2, 0) };
+        var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 14, 2, 0) };
         install.FlatAppearance.BorderSize = 0;
         install.Click += async (_, _) => await RunAsync("install");
         install.Dock = DockStyle.Top;
         right.Controls.Add(install);
+        blockAutoUpdate.Dock = DockStyle.None;
+        blockAutoUpdate.Location = new Point(2, 68);
+        blockAutoUpdate.Width = 316;
+        blockAutoUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        blockAutoUpdate.Height = 46;
+        right.Controls.Add(blockAutoUpdate);
         ownership.Dock = DockStyle.None;
-        ownership.Location = new Point(2, 78);
-        ownership.Width = 310;
+        ownership.Location = new Point(2, 118);
+        ownership.Width = 316;
         ownership.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        ownership.Height = 60;
+        ownership.Height = 46;
         right.Controls.Add(ownership);
 
         layout.Controls.Add(left, 0, 0);
@@ -355,6 +362,7 @@ public sealed class MainForm : Form
         {
             language.SelectedIndex = 0;
             language.Enabled = false;
+            blockAutoUpdate.Visible = false;
             ownership.Checked = false;
             ownership.Visible = false;
             var det = Installer.DetectAntigravity();
@@ -365,9 +373,19 @@ public sealed class MainForm : Form
         else
         {
             language.Enabled = !busy;
+            blockAutoUpdate.Visible = true;
+            blockAutoUpdate.Enabled = !busy;
             ownership.Visible = true;
             ownership.Enabled = !busy;
-            targetHint.Text = "点击开始后才会关闭并修改 Claude Desktop。";
+            var stab = Installer.DetectClaudeStability();
+            var guardText = stab.AutoUpdateBlocked
+                ? "防后台偷更保护：已开启"
+                : stab.HklmBlocksHkcu
+                    ? "防后台偷更保护：受机器企业策略接管"
+                    : "防后台偷更保护：未开启（汉化时将按右侧勾选自动开启）";
+            targetHint.Text = string.IsNullOrEmpty(stab.PendingUpdateVersion)
+                ? $"点击开始后才会关闭并修改 Claude Desktop。{guardText}。"
+                : $"检测到挂起中的新版本（{stab.PendingUpdateVersion}），点击开始汉化将自动完成切换修复。";
         }
     }
 
@@ -395,7 +413,7 @@ public sealed class MainForm : Form
         }
 
         busy = true;
-        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
+        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = blockAutoUpdate.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
         progress.Style = ProgressBarStyle.Marquee;
         progress.Visible = true;
         status.Text = action == "install" ? $"正在为 {TargetName} 安装{LanguageName}，请稍候…" : $"正在恢复 {TargetName} 官方文件…";
@@ -410,7 +428,7 @@ public sealed class MainForm : Form
             var result = await Installer.RunAsync(action, LanguageCode, ownership.Checked,
                 Path.Combine(Path.GetTempPath(), "ClaudeDesktop-ZH-CN"),
                 Path.Combine(payloadRoot, "scripts"), Path.Combine(payloadRoot, "resources"),
-                AppendLog, target: TargetCode);
+                AppendLog, target: TargetCode, keepAutoUpdates: !IsAntigravity && action == "install" && !blockAutoUpdate.Checked);
             var success = result.ExitCode == 0;
             status.Text = success
                 ? (action == "install" ? $"{TargetName} {LanguageName}安装完成。" : $"已恢复 {TargetName} 官方文件。")

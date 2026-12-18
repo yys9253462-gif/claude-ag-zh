@@ -208,6 +208,68 @@ public static class Installer
         catch { return (false, false, ""); }
     }
 
+    public static (bool AutoUpdateBlocked, bool HklmBlocksHkcu, string PendingUpdateVersion) DetectClaudeStability()
+    {
+        var autoUpdateBlocked = false;
+        var hklmBlocksHkcu = false;
+        var pendingVersion = "";
+        try
+        {
+            var hklmHasAny = false;
+            var hklmDisabled = false;
+            using (var hklm = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Claude"))
+            {
+                if (hklm is not null)
+                {
+                    var names = hklm.GetValueNames();
+                    hklmHasAny = names.Length > 0;
+                    var v = hklm.GetValue("disableAutoUpdates");
+                    hklmDisabled = v is int i ? i == 1 : string.Equals(v?.ToString(), "1", StringComparison.OrdinalIgnoreCase) || string.Equals(v?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            var hkcuDisabled = false;
+            using (var hkcu = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Policies\Claude"))
+            {
+                if (hkcu is not null)
+                {
+                    var v = hkcu.GetValue("disableAutoUpdates");
+                    hkcuDisabled = v is int i ? i == 1 : string.Equals(v?.ToString(), "1", StringComparison.OrdinalIgnoreCase) || string.Equals(v?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            autoUpdateBlocked = hklmHasAny ? hklmDisabled : hkcuDisabled;
+            hklmBlocksHkcu = hklmHasAny && !hklmDisabled;
+        }
+        catch { }
+
+        try
+        {
+            var versions = new List<Version>();
+            using var packagesKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            if (packagesKey is not null)
+            {
+                foreach (var subName in packagesKey.GetSubKeyNames())
+                {
+                    if (!subName.StartsWith("Claude_", StringComparison.OrdinalIgnoreCase) &&
+                        !subName.StartsWith("AnthropicPBC.Claude_", StringComparison.OrdinalIgnoreCase)) continue;
+                    var parts = subName.Split('_');
+                    if (parts.Length >= 2 && Version.TryParse(parts[1], out var v))
+                    {
+                        versions.Add(v);
+                    }
+                }
+            }
+            if (versions.Count > 1)
+            {
+                versions.Sort();
+                pendingVersion = versions[^1].ToString();
+            }
+        }
+        catch { }
+
+        return (autoUpdateBlocked, hklmBlocksHkcu, pendingVersion);
+    }
+
     public static async Task<InstallResult> RunAsync(
         string action,
         string language,
@@ -217,7 +279,8 @@ public static class Installer
         string resourcesPath,
         Action<string> log,
         CancellationToken cancellationToken = default,
-        string target = "claude")
+        string target = "claude",
+        bool keepAutoUpdates = false)
     {
         if (target is not ("claude" or "antigravity")) throw new ArgumentException("不支持的目标应用", nameof(target));
         if (action is not ("install" or "uninstall")) throw new ArgumentException("不支持的操作", nameof(action));
@@ -253,7 +316,8 @@ public static class Installer
 
             var logPath = Path.Combine(taskDir, "install.log");
             var installer = Path.Combine(payloadDir, "scripts", "install_windows.ps1");
-            var scriptParams = BuildScriptParams(installer, action, language, allowTakeOwnership, logPath);
+            var effectiveKeepAutoUpdates = action == "install" && keepAutoUpdates;
+            var scriptParams = BuildScriptParams(installer, action, language, allowTakeOwnership, logPath, keepAutoUpdates: effectiveKeepAutoUpdates);
 
             // 勾选接管所有权时直接提权；未勾选时先做毫秒级目录写权限预检，
             // 明确检测到受保护/无写权限目录（且卸载场景下存在补丁可卸）时直接提权，避免白跑 20s+ 普通权限试错。
@@ -273,7 +337,7 @@ public static class Installer
             {
                 log("普通权限无法写入 Claude 目录，正在请求 Windows 管理员权限…");
                 var elevatedLogPath = Path.Combine(taskDir, "install-elevated.log");
-                var elevatedParams = BuildScriptParams(installer, action, language, allowTakeOwnership, elevatedLogPath);
+                var elevatedParams = BuildScriptParams(installer, action, language, allowTakeOwnership, elevatedLogPath, keepAutoUpdates: effectiveKeepAutoUpdates);
                 result = await RunElevatedAsync(elevatedParams, elevatedLogPath, log, cancellationToken);
             }
             return result;
@@ -286,7 +350,7 @@ public static class Installer
     }
 
     private static Dictionary<string, object> BuildScriptParams(
-        string installer, string action, string language, bool allowTakeOwnership, string logPath, bool selfTest = false)
+        string installer, string action, string language, bool allowTakeOwnership, string logPath, bool selfTest = false, bool keepAutoUpdates = false)
     {
         var parameters = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
         {
@@ -301,6 +365,7 @@ public static class Installer
             ["SkipUpdateCheck"] = true,
         };
         if (allowTakeOwnership) parameters["AllowTakeOwnership"] = true;
+        if (keepAutoUpdates) parameters["KeepAutoUpdates"] = true;
         if (selfTest) parameters["SelfTest"] = true;
         return parameters;
     }
@@ -704,6 +769,7 @@ public static class Installer
             "-SkipUpdateCheck",
         };
         if (parameters.ContainsKey("AllowTakeOwnership")) arguments.Add("-AllowTakeOwnership");
+        if (parameters.ContainsKey("KeepAutoUpdates")) arguments.Add("-KeepAutoUpdates");
         if (parameters.ContainsKey("SelfTest")) arguments.Add("-SelfTest");
         return arguments;
     }

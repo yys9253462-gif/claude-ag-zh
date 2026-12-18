@@ -32,7 +32,11 @@ param(
 
     # 非交互安装（脚本调用、自动化）默认不允许接管 WindowsApps 的所有权。
     # 需要显式授权，避免在没人确认的情况下静默改动系统保护目录的 ACL。
-    [switch]$AllowTakeOwnership
+    [switch]$AllowTakeOwnership,
+
+    # 汉化商店版（MSIX）时默认通过官方策略暂停后台静默自动更新，防止静默更新将旧包置入
+    # 延迟挂起态（0x200000）导致打不开或洗白汉化；传入此开关则保留官方自动更新。
+    [switch]$KeepAutoUpdates
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +76,83 @@ namespace ClaudeZh
             mode &= ~0x0040u; // 禁用快速编辑模式
             mode |= 0x0080u;  // 启用扩展标志
             SetConsoleMode(handle, mode);
+        }
+    }
+
+    public static class PrivilegeHelper
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID
+        {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES
+        {
+            public uint PrivilegeCount;
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LookupPrivilegeValue(string lpSystemName, string lpName, out LUID lpLuid);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(
+            IntPtr TokenHandle,
+            bool DisableAllPrivileges,
+            ref TOKEN_PRIVILEGES NewState,
+            uint BufferLength,
+            IntPtr PreviousState,
+            IntPtr ReturnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+        private const uint TOKEN_QUERY = 0x0008;
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+        private const int ERROR_NOT_ALL_ASSIGNED = 1300;
+
+        public static bool EnablePrivilege(string privilegeName)
+        {
+            if (string.IsNullOrEmpty(privilegeName)) return false;
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                IntPtr currentProc = System.Diagnostics.Process.GetCurrentProcess().Handle;
+                if (!OpenProcessToken(currentProc, TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token))
+                {
+                    return false;
+                }
+                LUID luid;
+                if (!LookupPrivilegeValue(null, privilegeName, out luid))
+                {
+                    return false;
+                }
+                TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES();
+                tp.PrivilegeCount = 1;
+                tp.Luid = luid;
+                tp.Attributes = SE_PRIVILEGE_ENABLED;
+                if (!AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero))
+                {
+                    return false;
+                }
+                return Marshal.GetLastWin32Error() != ERROR_NOT_ALL_ASSIGNED;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (token != IntPtr.Zero) CloseHandle(token);
+            }
         }
     }
 
@@ -4823,6 +4904,153 @@ function Remove-LegacyAppxForkArtifacts {
     }
 }
 
+function Get-ClaudePendingMsixUpdate {
+    param(
+        [string]$ActiveVersion = "",
+        [string]$ActiveLocation = "",
+        [string]$PackageFamilyName = "",
+        [string[]]$RepositorySubkeys = $null,
+        [string]$WindowsAppsRoot = "C:\Program Files\WindowsApps"
+    )
+
+    $result = [ordered]@{
+        HasPendingUpdate = $false
+        ActiveVersion = $ActiveVersion
+        ActiveLocation = $ActiveLocation
+        ActiveStatus = "Ok"
+        ActiveBroken = $false
+        PendingVersion = ""
+        PendingPackageFullName = ""
+        PendingLocation = ""
+        PendingManifestPath = ""
+    }
+
+    if (-not $ActiveVersion -or -not $ActiveLocation) {
+        $pkg = Get-ClaudeAppxPackages | Select-Object -First 1
+        if (-not $pkg) {
+            return $result
+        }
+        $ActiveVersion = [string]$pkg.Version
+        $ActiveLocation = [string]$pkg.InstallLocation
+        $PackageFamilyName = [string]$pkg.PackageFamilyName
+        $result.ActiveVersion = $ActiveVersion
+        $result.ActiveLocation = $ActiveLocation
+        if ($pkg.PSObject.Properties["Status"] -and $pkg.Status) {
+            $result.ActiveStatus = [string]$pkg.Status
+        }
+    }
+
+    if ($ActiveLocation) {
+        $resDir = Join-Path $ActiveLocation "app\resources"
+        if (-not (Test-Path -LiteralPath $resDir)) {
+            $resDir = Join-Path $ActiveLocation "resources"
+        }
+        if (-not (Test-Path -LiteralPath $resDir) -or -not (Test-FrontendBundleAvailable $resDir)) {
+            $result.ActiveBroken = $true
+        }
+    }
+
+    $activeVerObj = $null
+    if (-not [Version]::TryParse($ActiveVersion, [ref]$activeVerObj)) {
+        return $result
+    }
+
+    $familyPrefix = ""
+    $publisherSuffix = ""
+    if ($PackageFamilyName -and $PackageFamilyName.Contains("_")) {
+        $idx = $PackageFamilyName.LastIndexOf("_")
+        $familyPrefix = $PackageFamilyName.Substring(0, $idx)
+        $publisherSuffix = $PackageFamilyName.Substring($idx + 1)
+    }
+
+    if ($null -eq $RepositorySubkeys) {
+        $repoKeyPath = "HKLM:\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\PackageRepository\Packages"
+        if (Test-Path -LiteralPath $repoKeyPath) {
+            try {
+                $RepositorySubkeys = @(Get-ChildItem -LiteralPath $repoKeyPath -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
+            }
+            catch {
+                $RepositorySubkeys = @()
+            }
+        }
+        else {
+            $RepositorySubkeys = @()
+        }
+    }
+
+    $bestVer = $activeVerObj
+    $bestFullName = ""
+    foreach ($subName in $RepositorySubkeys) {
+        if ([string]::IsNullOrWhiteSpace($subName)) { continue }
+        # 匹配形如 Claude_19.39161.0.0_x64__pzs8sxrjxfjjc 或 AnthropicPBC.Claude_...
+        $m = [regex]::Match($subName, '^([^_]+)_(\d+\.\d+\.\d+\.\d+)_[^_]+__([A-Za-z0-9]+)$')
+        if (-not $m.Success) { continue }
+        $pkgName = $m.Groups[1].Value
+        $verStr = $m.Groups[2].Value
+        $pubId = $m.Groups[3].Value
+
+        if ($familyPrefix -and -not [string]::Equals($pkgName, $familyPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        if ($publisherSuffix -and -not [string]::Equals($pubId, $publisherSuffix, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        if (-not $familyPrefix -and $pkgName -notlike "*Claude*") {
+            continue
+        }
+
+        $candVer = $null
+        if (-not [Version]::TryParse($verStr, [ref]$candVer)) { continue }
+        if ($candVer -le $bestVer) { continue }
+
+        $candLoc = Join-Path $WindowsAppsRoot $subName
+        $candManifest = Join-Path $candLoc "AppxManifest.xml"
+        if ($WindowsAppsRoot -and (Test-Path -LiteralPath $candManifest -PathType Leaf)) {
+            $bestVer = $candVer
+            $bestFullName = $subName
+            $result.PendingLocation = $candLoc
+            $result.PendingManifestPath = $candManifest
+        }
+    }
+
+    if ($bestFullName) {
+        $result.HasPendingUpdate = $true
+        $result.PendingVersion = $bestVer.ToString()
+        $result.PendingPackageFullName = $bestFullName
+    }
+
+    return $result
+}
+
+function Resolve-ClaudePendingMsixUpdate {
+    $pending = Get-ClaudePendingMsixUpdate
+    if (-not $pending.HasPendingUpdate) {
+        return $false
+    }
+
+    Write-Host ""
+    Write-Host "  [自愈] 检测到 Windows 存在挂起的 Claude 延迟更新（$($pending.ActiveVersion) -> $($pending.PendingVersion)）。" -ForegroundColor Yellow
+    Write-Host "         该挂起态（0x200000）会导致旧版打不开或找不到前端资源，正在自动完成注册切换..." -ForegroundColor Yellow
+
+    Stop-ClaudeProcesses
+    try {
+        Add-AppxPackage -Register -DisableDevelopmentMode -Path $pending.PendingManifestPath -ErrorAction Stop
+        Start-Sleep -Seconds 1
+        $after = Get-ClaudeAppxPackages | Select-Object -First 1
+        if ($after -and ([string]$after.Version -eq $pending.PendingVersion)) {
+            Write-Host "  [自愈] 已完成挂起更新切换至最新版本 $($pending.PendingVersion)，将继续安装中文补丁。" -ForegroundColor Green
+            return $true
+        }
+        Write-Host "  [提示] 已触发挂起包注册，继续检测最新安装路径。" -ForegroundColor DarkYellow
+        return $true
+    }
+    catch {
+        Write-Host "  [警告] 自动完成挂起更新注册失败: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "         请先在任务管理器彻底结束所有 Claude / cowork-svc 进程（或重启电脑）后再重新点击汉化。" -ForegroundColor DarkYellow
+        return $false
+    }
+}
+
 function Get-ClaudeResourcesPath {
     $script:DetectedUnpackagedClaudePaths = @(Get-UnpackagedClaudePaths)
     $script:DetectedMultipleClaudeInstalls = $false
@@ -4883,6 +5111,10 @@ function Get-ClaudeResourcesPath {
         throw "未找到 Claude resources 目录: $(Join-Path $claudePath 'app\resources')"
     }
     if (-not (Test-FrontendBundleAvailable $resourcesPath)) {
+        $pendingCheck = Get-ClaudePendingMsixUpdate
+        if ($pendingCheck.HasPendingUpdate) {
+            throw "未找到可用的前端资源: $resourcesPath\ion-dist.asar。原因：系统正卡在挂起更新态（$($pendingCheck.ActiveVersion) -> $($pendingCheck.PendingVersion)），请先彻底关闭 Claude 及后台服务或重启电脑让新版完成切换后再汉化。"
+        }
         throw "未找到可用的前端资源: $resourcesPath\ion-dist 或 $resourcesPath\ion-dist.asar。Claude 前端目录结构可能已变化，请带上安装日志反馈。"
     }
 
@@ -5142,25 +5374,178 @@ function Confirm-TakeOwnership {
     return $false
 }
 
+$script:TakenOwnershipPaths = New-Object System.Collections.Generic.List[string]
+
+function Register-TakenOwnershipPath {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    foreach ($existing in $script:TakenOwnershipPaths) {
+        if ([string]::Equals($existing, $Path, [StringComparison]::OrdinalIgnoreCase)) { return }
+    }
+    $script:TakenOwnershipPaths.Add($Path)
+}
+
 function Take-OwnershipAndGrant {
     param([string]$Path)
 
     # 官网/商店 MSIX 包的默认 ACL：owner = NT AUTHORITY\SYSTEM，当前用户有显式
     # FullControl，但 BUILTIN\Administrators 只继承到 ReadAndExecute。UAC 提权后
     # 进程以 Administrators 身份运行，反而写不进去；Set-Acl 也会因不是 owner 失败。
-    # 这里用 takeown + icacls 兜底，执行前先提示副作用并确认。
+    # 这里用 takeown + icacls 兜底，执行前先提示副作用并确认，并在任务结束时自动归还所有权。
     if (-not (Confirm-TakeOwnership $Path)) {
         return $false
     }
 
     try {
-        & takeown.exe /f $Path /a 2>&1 | Out-Null
-        & icacls.exe $Path /grant "*S-1-5-32-544:F" /C 2>&1 | Out-Null
-        return (Test-WriteAccess $Path)
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & takeown.exe /f $Path /a 2>&1 | Out-Null
+            & icacls.exe $Path /grant "*S-1-5-32-544:F" /C 2>&1 | Out-Null
+        }
+        finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if (Test-WriteAccess $Path) {
+            Register-TakenOwnershipPath $Path
+            return $true
+        }
+        return $false
     }
     catch {
         return $false
     }
+}
+
+function Restore-WindowsAppsOwnership {
+    param(
+        [string]$ResourcesPath = "",
+        [string]$InstallKind = "AppX",
+        [string]$TargetOwner = "NT SERVICE\TrustedInstaller",
+        [string[]]$ExtraPaths = @(),
+        [switch]$ForcePaths
+    )
+
+    if (-not $ForcePaths -and $InstallKind -ne "AppX") {
+        return [ordered]@{ Restored = 0; Failed = 0; Skipped = $true; Reason = "not_appx" }
+    }
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $addCandidate = {
+        param([string]$p)
+        if ([string]::IsNullOrWhiteSpace($p)) { return }
+        if (-not (Test-Path -LiteralPath $p)) { return }
+        foreach ($e in $candidates) {
+            if ([string]::Equals($e, $p, [StringComparison]::OrdinalIgnoreCase)) { return }
+        }
+        $candidates.Add($p)
+    }
+
+    foreach ($p in $script:TakenOwnershipPaths) { & $addCandidate $p }
+    foreach ($p in $ExtraPaths) { & $addCandidate $p }
+    if ($ResourcesPath) {
+        $appPath = Get-ClaudeAppPathFromResources $ResourcesPath
+        if ($appPath) {
+            & $addCandidate $appPath
+            & $addCandidate (Join-Path $appPath "Claude.exe")
+        }
+        & $addCandidate $ResourcesPath
+        & $addCandidate (Join-Path $ResourcesPath "app.asar")
+        & $addCandidate (Join-Path $ResourcesPath "ion-dist.asar")
+        & $addCandidate (Join-Path $ResourcesPath "cowork-svc.exe")
+        & $addCandidate (Get-BackupRoot $ResourcesPath)
+    }
+
+    if ($candidates.Count -eq 0) {
+        return [ordered]@{ Restored = 0; Failed = 0; Skipped = $true; Reason = "no_paths" }
+    }
+
+    # 按需开启 SeRestorePrivilege / SeTakeOwnershipPrivilege，让本进程可把所有权设回 TrustedInstaller
+    try {
+        [void](Initialize-ClaudeZhFastEngine)
+        [void][ClaudeZh.PrivilegeHelper]::EnablePrivilege("SeRestorePrivilege")
+        [void][ClaudeZh.PrivilegeHelper]::EnablePrivilege("SeTakeOwnershipPrivilege")
+    }
+    catch {
+    }
+
+    $targetAccount = [System.Security.Principal.NTAccount]::new($TargetOwner)
+    $restoredCount = 0
+    $failedCount = 0
+    $isTrustedInstaller = [string]::Equals($TargetOwner, "NT SERVICE\TrustedInstaller", [StringComparison]::OrdinalIgnoreCase)
+
+    foreach ($path in $candidates) {
+        try {
+            $isDir = Test-Path -LiteralPath $path -PathType Container
+            $currentAcl = Get-Acl -LiteralPath $path -ErrorAction Stop
+            $currentOwner = [string]$currentAcl.Owner
+
+            if ($isTrustedInstaller) {
+                # 兜底确保 TrustedInstaller 与 SYSTEM 均具备完全控制权，防止后续 AppX 维护报 0x5/0x80070005
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    & icacls.exe $path /grant "*S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464:F" "*S-1-5-18:F" /C 2>&1 | Out-Null
+                }
+                finally {
+                    $ErrorActionPreference = $prevEap
+                }
+            }
+
+            if ([string]::Equals($currentOwner, $TargetOwner, [StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+
+            $ownerSet = $false
+            try {
+                if ($isDir) {
+                    $sec = [System.IO.Directory]::GetAccessControl($path, [System.Security.AccessControl.AccessControlSections]::Owner)
+                    $sec.SetOwner($targetAccount)
+                    [System.IO.Directory]::SetAccessControl($path, $sec)
+                }
+                else {
+                    $sec = [System.IO.File]::GetAccessControl($path, [System.Security.AccessControl.AccessControlSections]::Owner)
+                    $sec.SetOwner($targetAccount)
+                    [System.IO.File]::SetAccessControl($path, $sec)
+                }
+                $ownerSet = $true
+            }
+            catch {
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    & icacls.exe $path /setowner $TargetOwner /C 2>&1 | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        $ownerSet = $true
+                    }
+                }
+                finally {
+                    $ErrorActionPreference = $prevEap
+                }
+            }
+
+            if ($ownerSet) {
+                $restoredCount++
+            }
+            else {
+                $failedCount++
+            }
+        }
+        catch {
+            $failedCount++
+        }
+    }
+
+    $script:TakenOwnershipPaths.Clear()
+    if ($restoredCount -gt 0) {
+        Write-Host "  已归还 $restoredCount 处受保护路径所有权给 $TargetOwner（防止后续系统维护报 0x5/0x80070005）" -ForegroundColor Green
+    }
+    elseif ($failedCount -gt 0) {
+        Write-Host "  [提示] 有 $failedCount 处路径未能自动归还所有权（非管理员权限或系统策略限制，不影响当前使用）。" -ForegroundColor DarkGray
+    }
+
+    return [ordered]@{ Restored = $restoredCount; Failed = $failedCount; Skipped = $false; Reason = "done" }
 }
 
 function Grant-WriteAccess {
@@ -8451,36 +8836,300 @@ function Set-ThirdPartyConfigAutoUpdates {
 }
 
 function Get-ClaudePolicyRegistryPath {
-    $sid = [string]$env:CLAUDE_ZH_ORIGINAL_USER_SID
-    if ($sid -and (Test-Path "Registry::HKEY_USERS\$sid")) {
-        return "Registry::HKEY_USERS\$sid\SOFTWARE\Policies\Claude"
+    if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_POLICY_REG_PATH)) {
+        return $env:CLAUDE_ZH_POLICY_REG_PATH
+    }
+
+    $sid = if (-not [string]::IsNullOrWhiteSpace($OriginalUserSid)) {
+        $OriginalUserSid.Trim()
+    } else {
+        [string]$env:CLAUDE_ZH_ORIGINAL_USER_SID
+    }
+    if ($sid) {
+        $currentSid = ""
+        try {
+            $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        } catch {}
+        if ($currentSid -and [string]::Equals($sid, $currentSid, [StringComparison]::OrdinalIgnoreCase)) {
+            return "HKCU:\SOFTWARE\Policies\Claude"
+        }
+        if (Test-Path "Registry::HKEY_USERS\$sid") {
+            return "Registry::HKEY_USERS\$sid\SOFTWARE\Policies\Claude"
+        }
     }
 
     return "HKCU:\SOFTWARE\Policies\Claude"
 }
 
+function Get-ClaudeMachinePolicyRegistryPath {
+    if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_POLICY_HKLM_PATH)) {
+        return $env:CLAUDE_ZH_POLICY_HKLM_PATH
+    }
+    return "HKLM:\SOFTWARE\Policies\Claude"
+}
+
+function Get-ClaudeAutoUpdatePolicyStatePaths {
+    param([string]$ResourcesPath = "")
+
+    if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_POLICY_STATE_FILE)) {
+        return @($env:CLAUDE_ZH_POLICY_STATE_FILE)
+    }
+
+    $paths = New-Object System.Collections.Generic.List[string]
+    if ($ResourcesPath -and (Test-Path -LiteralPath $ResourcesPath -PathType Container)) {
+        $paths.Add((Join-Path (Get-BackupRoot $ResourcesPath) "autoupdate-policy-state.json"))
+    }
+    $localAppData = if (-not [string]::IsNullOrWhiteSpace($OriginalLocalAppData)) {
+        $OriginalLocalAppData
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA)) {
+        $env:CLAUDE_ZH_ORIGINAL_LOCALAPPDATA
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $env:LOCALAPPDATA
+    } else {
+        [Environment]::GetFolderPath("LocalApplicationData")
+    }
+    if ($localAppData) {
+        $paths.Add((Join-Path $localAppData "ClaudeDesktop-ZH-CN\autoupdate-policy-state.json"))
+    }
+    return @($paths)
+}
+
+function Get-RegistryCustomValueNames {
+    param([string]$RegPath)
+
+    if (-not $RegPath -or -not (Test-Path -LiteralPath $RegPath)) {
+        return @()
+    }
+    try {
+        $item = Get-Item -LiteralPath $RegPath -ErrorAction Stop
+        return @($item.GetValueNames())
+    }
+    catch {
+        return @()
+    }
+}
+
+function Get-ClaudeAutoUpdatePolicyStatus {
+    $userPath = Get-ClaudePolicyRegistryPath
+    $hklmPath = Get-ClaudeMachinePolicyRegistryPath
+
+    $hklmValues = @(Get-RegistryCustomValueNames $hklmPath)
+    $hklmHasAny = $hklmValues.Count -gt 0
+    $hklmDisabled = $false
+    if ($hklmHasAny) {
+        try {
+            $v = (Get-ItemProperty -LiteralPath $hklmPath -Name "disableAutoUpdates" -ErrorAction Stop).disableAutoUpdates
+            $hklmDisabled = ($v -eq 1 -or $v -eq $true -or "$v" -eq "1" -or "$v" -eq "true")
+        }
+        catch {
+        }
+    }
+
+    $hkcuDisabled = $false
+    if (Test-Path -LiteralPath $userPath) {
+        try {
+            $v = (Get-ItemProperty -LiteralPath $userPath -Name "disableAutoUpdates" -ErrorAction Stop).disableAutoUpdates
+            $hkcuDisabled = ($v -eq 1 -or $v -eq $true -or "$v" -eq "1" -or "$v" -eq "true")
+        }
+        catch {
+        }
+    }
+
+    # 按 Claude 源码 Q2() 规则：只要 HKLM\SOFTWARE\Policies\Claude 下存在任意策略值，就会屏蔽所有 HKCU 策略值
+    $effectiveDisabled = if ($hklmHasAny) { $hklmDisabled } else { $hkcuDisabled }
+    return [ordered]@{
+        PolicyPath = $userPath
+        MachinePolicyPath = $hklmPath
+        HklmHasAny = $hklmHasAny
+        HklmDisabled = $hklmDisabled
+        HkcuDisabled = $hkcuDisabled
+        HklmBlocksHkcu = ($hklmHasAny -and -not $hklmDisabled)
+        EffectiveDisabled = $effectiveDisabled
+    }
+}
+
+function Apply-ClaudeAutoUpdateProtection {
+    param(
+        [string]$ResourcesPath = "",
+        [switch]$KeepAutoUpdates
+    )
+
+    $shouldKeep = $KeepAutoUpdates.IsPresent -or ($env:CLAUDE_ZH_KEEP_AUTO_UPDATES -match '^(1|true|TRUE|yes|YES)$')
+    if ($shouldKeep) {
+        $restored = Restore-ClaudeAutoUpdateProtection -ResourcesPath $ResourcesPath -QuietIfAbsent
+        Write-Host "  已按你的选择保留 Claude 官方后台自动更新（注意：官方频繁自动更新可能导致汉化失效或挂起切换）。" -ForegroundColor DarkYellow
+        return [ordered]@{ Action = "kept"; RestoredPrevious = ($restored.Action -eq "restored"); EffectiveDisabled = (Get-ClaudeAutoUpdatePolicyStatus).EffectiveDisabled }
+    }
+
+    $status = Get-ClaudeAutoUpdatePolicyStatus
+    if ($status.HklmDisabled) {
+        Write-Host "  系统级策略（HKLM）已禁用 Claude 自动更新，无需重复写入。" -ForegroundColor Green
+        return [ordered]@{ Action = "already_hklm"; EffectiveDisabled = $true }
+    }
+    if ($status.HklmBlocksHkcu) {
+        Write-Host "  [提示] 检测到机器级策略 $($status.MachinePolicyPath) 已存在其他配置，官方机制下它会屏蔽当前用户策略。" -ForegroundColor Yellow
+        Write-Host "         本工具不擅自改动企业级策略；如需暂停自动更新，请在机器策略中设置 disableAutoUpdates=1。" -ForegroundColor DarkYellow
+        return [ordered]@{ Action = "blocked_by_hklm"; EffectiveDisabled = $false }
+    }
+
+    $policyPath = $status.PolicyPath
+    $statePaths = @(Get-ClaudeAutoUpdatePolicyStatePaths -ResourcesPath $ResourcesPath)
+    $existingState = $null
+    foreach ($sp in $statePaths) {
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            try {
+                $existingState = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json
+                break
+            } catch {}
+        }
+    }
+
+    if ($null -eq $existingState) {
+        $keyExisted = Test-Path -LiteralPath $policyPath
+        $valueExisted = $false
+        $prevValue = $null
+        $prevKind = "DWord"
+        if ($keyExisted) {
+            try {
+                $regKey = Get-Item -LiteralPath $policyPath -ErrorAction Stop
+                $names = @($regKey.GetValueNames())
+                if ($names -contains "disableAutoUpdates") {
+                    $valueExisted = $true
+                    $prevValue = $regKey.GetValue("disableAutoUpdates")
+                    $prevKind = [string]$regKey.GetValueKind("disableAutoUpdates")
+                }
+            } catch {}
+        }
+        $snapshot = [ordered]@{
+            appliedBy = "claude-ag-zh"
+            policyPath = $policyPath
+            keyExisted = $keyExisted
+            valueExisted = $valueExisted
+            previousValue = $prevValue
+            previousKind = $prevKind
+            savedAt = (Get-Date).ToString("o")
+        }
+        $utf8NoBomEnc = [System.Text.UTF8Encoding]::new($false)
+        $snapshotJson = ($snapshot | ConvertTo-Json -Depth 6) + "`n"
+        $savedAny = $false
+        foreach ($sp in $statePaths) {
+            try {
+                $dir = Split-Path -Parent $sp
+                if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+                    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                }
+                $tmpSp = "$sp.tmp-" + [guid]::NewGuid().ToString("N")
+                [System.IO.File]::WriteAllText($tmpSp, $snapshotJson, $utf8NoBomEnc)
+                Move-Item -LiteralPath $tmpSp -Destination $sp -Force
+                $savedAny = $true
+            }
+            catch {
+                Write-Host "  [提示] 写入自动更新策略快照失败 ($sp): $($_.Exception.Message)" -ForegroundColor DarkYellow
+            }
+        }
+        if (-not $savedAny) {
+            Write-Host "  [警告] 未能保存自动更新策略回退快照，后续卸载时可能需要手动恢复。" -ForegroundColor Yellow
+        }
+    }
+
+    # 严格遵守官方策略白名单：仅写入唯一官方键 disableAutoUpdates=1 (REG_DWORD)，
+    # 绝不在策略键下写入任何非官方标记值，100% 保留用户本地与第三方中转站配置。
+    New-Item -Path $policyPath -Force | Out-Null
+    New-ItemProperty -Path $policyPath -Name "disableAutoUpdates" -Value 1 -PropertyType DWord -Force | Out-Null
+
+    $verifyVal = (Get-ItemProperty -LiteralPath $policyPath -Name "disableAutoUpdates" -ErrorAction Stop).disableAutoUpdates
+    if ($verifyVal -ne 1) {
+        throw "写入防偷更策略后回读校验失败: $policyPath\disableAutoUpdates=$verifyVal"
+    }
+
+    Write-Host "  已开启防后台偷更保护（写入官方策略 disableAutoUpdates=1，不影响第三方中转与本地配置；卸载恢复官方版时自动还原）" -ForegroundColor Green
+    return [ordered]@{ Action = "applied"; PolicyPath = $policyPath; EffectiveDisabled = $true }
+}
+
+function Restore-ClaudeAutoUpdateProtection {
+    param(
+        [string]$ResourcesPath = "",
+        [switch]$QuietIfAbsent
+    )
+
+    $statePaths = @(Get-ClaudeAutoUpdatePolicyStatePaths -ResourcesPath $ResourcesPath)
+    $snapshot = $null
+    foreach ($sp in $statePaths) {
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            try {
+                $snapshot = Get-Content -LiteralPath $sp -Raw -Encoding UTF8 | ConvertFrom-Json
+                break
+            } catch {}
+        }
+    }
+
+    if ($null -eq $snapshot) {
+        if (-not $QuietIfAbsent) {
+            Write-Host "  未检测到由本工具写入的自动更新策略快照，保留本机既有策略不变。" -ForegroundColor DarkGray
+        }
+        return [ordered]@{ Action = "no_snapshot" }
+    }
+
+    $policyPath = if ($snapshot.PSObject.Properties["policyPath"] -and -not [string]::IsNullOrWhiteSpace([string]$snapshot.policyPath)) {
+        [string]$snapshot.policyPath
+    } else {
+        Get-ClaudePolicyRegistryPath
+    }
+    # 单元测试隔离时优先走环境覆盖路径
+    if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_POLICY_REG_PATH)) {
+        $policyPath = $env:CLAUDE_ZH_POLICY_REG_PATH
+    }
+
+    if ([bool]$snapshot.valueExisted) {
+        $kind = if ($snapshot.PSObject.Properties["previousKind"] -and $snapshot.previousKind) { [string]$snapshot.previousKind } else { "DWord" }
+        New-Item -Path $policyPath -Force | Out-Null
+        New-ItemProperty -Path $policyPath -Name "disableAutoUpdates" -Value $snapshot.previousValue -PropertyType $kind -Force | Out-Null
+        Write-Host "  已将自动更新策略还原为汉化前原值（disableAutoUpdates=$($snapshot.previousValue)）: $policyPath" -ForegroundColor Green
+    }
+    else {
+        if (Test-Path -LiteralPath $policyPath) {
+            Remove-ItemProperty -LiteralPath $policyPath -Name "disableAutoUpdates" -ErrorAction SilentlyContinue
+            $remainingVals = @(Get-RegistryCustomValueNames $policyPath)
+            $remainingSubs = @(Get-ChildItem -LiteralPath $policyPath -ErrorAction SilentlyContinue)
+            if (-not [bool]$snapshot.keyExisted -and $remainingVals.Count -eq 0 -and $remainingSubs.Count -eq 0) {
+                Remove-Item -LiteralPath $policyPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Write-Host "  已移除防后台偷更策略并恢复官方自动更新: $policyPath" -ForegroundColor Green
+    }
+
+    foreach ($sp in $statePaths) {
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    return [ordered]@{ Action = "restored"; PolicyPath = $policyPath }
+}
+
 function Set-ClaudeManagedAutoUpdates {
     param([bool]$Enabled)
 
-    $policyPath = Get-ClaudePolicyRegistryPath
     if ($Enabled) {
-        if (Test-Path $policyPath) {
-            Remove-ItemProperty -Path $policyPath -Name "disableAutoUpdates" -ErrorAction SilentlyContinue
+        $r = Restore-ClaudeAutoUpdateProtection -QuietIfAbsent
+        if ($r.Action -eq "no_snapshot") {
+            $policyPath = Get-ClaudePolicyRegistryPath
+            if (Test-Path -LiteralPath $policyPath) {
+                Remove-ItemProperty -LiteralPath $policyPath -Name "disableAutoUpdates" -ErrorAction SilentlyContinue
+            }
+            Write-Host "  已移除 Claude Desktop 自动更新禁用策略: $policyPath" -ForegroundColor DarkGray
         }
-        Write-Host "  已移除 Claude Desktop 自动更新禁用策略: $policyPath" -ForegroundColor DarkGray
     } else {
-        New-Item -Path $policyPath -Force | Out-Null
-        New-ItemProperty -Path $policyPath -Name "disableAutoUpdates" -Value 1 -PropertyType DWord -Force | Out-Null
-        Write-Host "  已写入 Claude Desktop 自动更新禁用策略: $policyPath" -ForegroundColor DarkGray
+        [void](Apply-ClaudeAutoUpdateProtection)
     }
 }
 
 function Set-ClaudeAutoUpdates {
     param([bool]$Enabled)
 
-    if (-not (Set-ThirdPartyConfigAutoUpdates $Enabled)) {
-        Set-ClaudeManagedAutoUpdates $Enabled
-    }
+    # 统一使用官方原生注册表策略（HKCU\SOFTWARE\Policies\Claude\disableAutoUpdates），
+    # 不改写用户的第三方配置库 JSON，同时兼容 1P 官方与 3P 中转双模式。
+    Set-ClaudeManagedAutoUpdates $Enabled
 
     if ($Enabled) {
         Write-Host "允许更新成功" -ForegroundColor Green
@@ -8724,7 +9373,14 @@ function Stop-CoworkVMService {
         try {
             Write-Host "  正在停止 $serviceName 服务..." -ForegroundColor DarkGray
             Stop-Service -Name $serviceName -Force -ErrorAction Stop
-            Start-Sleep -Seconds 1
+            $deadline = (Get-Date).AddSeconds(8)
+            while ((Get-Date) -lt $deadline) {
+                $cur = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+                if (-not $cur -or $cur.Status -eq "Stopped") {
+                    break
+                }
+                Start-Sleep -Milliseconds 300
+            }
         }
         catch {
             Write-Host "  [提示] 停止 $serviceName 服务: $($_.Exception.Message)" -ForegroundColor DarkGray
@@ -9247,7 +9903,14 @@ function Stop-ClaudeProcessesGracefully {
             if ($proc.MainWindowHandle -ne 0) {
                 [void]$proc.CloseMainWindow()
             } else {
-                $null = & taskkill /PID $proc.Id 2>&1
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    $null = & taskkill /PID $proc.Id 2>&1
+                }
+                finally {
+                    $ErrorActionPreference = $prevEap
+                }
             }
         } catch {
             # 继续等待，必要时只终止 Claude Desktop 自身，不终止进程树。
@@ -9306,9 +9969,17 @@ function Stop-ClaudeProcesses {
 }
 
 function Restart-Claude {
-    param([string]$ClaudePath)
+    param(
+        [string]$ClaudePath,
+        [switch]$StartCoworkFirst
+    )
 
     Stop-ClaudeProcesses
+
+    if ($StartCoworkFirst) {
+        Write-Step "启动 CoworkVMService"
+        Start-CoworkVMService
+    }
 
     # AppX(MSIX) 安装优先用包激活启动: 进程带包身份, 更新检查走 msix 路径
     # (直接启动 exe 会被更新器误判为 Squirrel 解包安装而报 "Can not find Squirrel",
@@ -9359,6 +10030,9 @@ function Install-WindowsLanguagePack {
 
         Write-Step "关闭 Claude Desktop"
         Stop-ClaudeProcesses
+
+        # 若系统正卡在挂起的 MSIX 延迟更新态（0x200000），先自动完成注册切换，再对新版安装中文补丁
+        [void](Resolve-ClaudePendingMsixUpdate)
 
         Write-Step "[2/7] 查找 Claude Desktop"
         $paths = Get-ClaudeResourcesPath
@@ -9436,11 +10110,14 @@ function Install-WindowsLanguagePack {
         Write-Step "[7/7] 写入用户语言配置"
         Set-ClaudeLocale $LanguageCode -ResourcesPath $resourcesPath
 
-        Write-Step "重启 Claude Desktop"
-        Restart-Claude $claudePath
+        Write-Step "配置防后台偷更保护"
+        [void](Apply-ClaudeAutoUpdateProtection -ResourcesPath $resourcesPath -KeepAutoUpdates:$KeepAutoUpdates)
 
-        Write-Step "启动 CoworkVMService"
-        Start-CoworkVMService
+        Write-Step "归还受保护目录所有权"
+        [void](Restore-WindowsAppsOwnership -ResourcesPath $resourcesPath -InstallKind $installKind)
+
+        Write-Step "启动后台服务并重启 Claude Desktop"
+        Restart-Claude $claudePath -StartCoworkFirst
 
         Write-Host ""
         Write-Host "安装完成。如果界面未立即切换，请在 Language 中选择 $label。" -ForegroundColor Green
@@ -9508,6 +10185,7 @@ function Uninstall-WindowsLanguagePack {
     # 外加 Claude 被平白关掉，两头都亏。
     if (-not ($hasBackup -or $hasLang)) {
         Write-Host "  未检测到中文补丁（无备份、无中文资源），无需恢复。" -ForegroundColor DarkGray
+        [void](Restore-ClaudeAutoUpdateProtection -ResourcesPath $resourcesPath -QuietIfAbsent)
         Write-Host "  Claude Desktop 未做任何改动，也没有被关闭。" -ForegroundColor DarkGray
         Write-Host ""
         Write-Host "卸载完成（无补丁可卸）。" -ForegroundColor Green
@@ -9551,8 +10229,10 @@ function Uninstall-WindowsLanguagePack {
     Write-Step "[3/4] 移除 zh-CN 语言注册"
     Unregister-Language $resourcesPath
 
-    Write-Step "[4/4] 恢复用户语言配置"
+    Write-Step "[4/4] 恢复用户语言配置与官方自动更新策略"
     Restore-ClaudeLocale -ResourcesPath $resourcesPath
+    [void](Restore-ClaudeAutoUpdateProtection -ResourcesPath $resourcesPath)
+    [void](Restore-WindowsAppsOwnership -ResourcesPath $resourcesPath -InstallKind $paths["InstallKind"])
 
     Write-Host ""
     Write-Host "卸载完成。请重启 Claude Desktop 使更改生效。" -ForegroundColor Green
@@ -9699,6 +10379,7 @@ try {
 
     switch ($Action) {
         "install" {
+            [void](Resolve-ClaudePendingMsixUpdate)
             Invoke-PreInstallCleanup
             Install-WindowsLanguagePack
         }

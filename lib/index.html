@@ -58,6 +58,7 @@
     <label class="language"><input type="radio" name="language" value="zh-CN" checked><span><strong>简体中文</strong><small>zh-CN</small></span></label>
     <label class="language" id="lang-tw-row"><input type="radio" name="language" value="zh-TW"><span><strong>繁體中文（台灣）</strong><small>zh-TW</small></span></label>
     <label class="language" id="lang-hk-row"><input type="radio" name="language" value="zh-HK"><span><strong>繁體中文（香港）</strong><small>zh-HK</small></span></label>
+    <label class="check" id="block-auto-update-row"><input id="block-auto-update" type="checkbox" checked>汉化后暂停 Claude 官方后台自动更新（防更新卡死打不开，卸载自动恢复）</label>
     <div class="actions"><button class="primary" id="install" type="button">安装中文补丁</button><button id="uninstall" type="button">恢复官方文件</button><button class="quiet" id="refresh" type="button">刷新状态</button></div>
     <p class="muted" id="post-install-hint">安装后若未自动切换，请在 Claude 左下角 Language 中选择中文。</p>
     <div class="confirm-box" id="confirm-box" hidden role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
@@ -72,7 +73,7 @@
     <p>Claude 安装在受保护的 WindowsApps 目录。仅当普通安装因权限失败时才使用以下选项；会请求 Windows UAC 管理员授权。</p>
     <label class="check"><input id="elevated" type="checkbox">使用管理员权限执行安装器</label>
     <label class="check"><input id="take-ownership" type="checkbox" disabled>允许在仍无法写入时接管 WindowsApps 目录所有权</label>
-    <p class="muted">接管后所有者会从 TrustedInstaller 改为 Administrators，卸载补丁不会自动还原；通常需要重装或升级 Claude 才能恢复。默认不执行。</p>
+    <p class="muted">写入完成后安装器会自动尝试把所有权归还给 TrustedInstaller，避免后续系统升级报错。默认不主动接管。</p>
   </details>
 
   <section class="card task" id="task-card" hidden>
