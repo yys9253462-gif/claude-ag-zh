@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -208,11 +209,118 @@ public static class Installer
         catch { return (false, false, ""); }
     }
 
-    public static (bool AutoUpdateBlocked, bool HklmBlocksHkcu, string PendingUpdateVersion) DetectClaudeStability()
+    private const uint ScManagerConnect = 0x0001;
+    private const uint ServiceQueryStatus = 0x0004;
+    private const uint ServiceStopped = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ServiceStatusNative
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr OpenSCManagerW(string? machineName, string? databaseName, uint desiredAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr OpenServiceW(IntPtr scmHandle, string serviceName, uint desiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatus(IntPtr serviceHandle, out ServiceStatusNative status);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CloseServiceHandle(IntPtr handle);
+
+    /// <summary>
+    /// 零外部依赖只读探测 CoworkVMService（SYSTEM 打包后台服务）是否处于非停止状态。
+    /// 普通用户默认具备 SERVICE_QUERY_STATUS 权限，不会像读 SYSTEM 进程路径那样受限失明。
+    /// </summary>
+    public static bool IsCoworkServiceRunning()
+    {
+        try
+        {
+            var scm = OpenSCManagerW(null, null, ScManagerConnect);
+            if (scm != IntPtr.Zero)
+            {
+                try
+                {
+                    var svc = OpenServiceW(scm, "CoworkVMService", ServiceQueryStatus);
+                    if (svc != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            if (QueryServiceStatus(svc, out var status))
+                            {
+                                return status.dwCurrentState != ServiceStopped;
+                            }
+                        }
+                        finally
+                        {
+                            CloseServiceHandle(svc);
+                        }
+                    }
+                }
+                finally
+                {
+                    CloseServiceHandle(scm);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var procs = Process.GetProcessesByName("cowork-svc");
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
+        catch { return false; }
+    }
+
+    internal static bool IsArchiveTruncatedOrEmpty(string filePath)
+    {
+        try
+        {
+            if (!File.Exists(filePath)) return false;
+            return new FileInfo(filePath).Length <= 16;
+        }
+        catch { return false; }
+    }
+
+    private static bool TryParseMsixPackageName(string subName, out string pkgName, out Version? version, out string publisherId)
+    {
+        pkgName = "";
+        version = null;
+        publisherId = "";
+        if (string.IsNullOrWhiteSpace(subName)) return false;
+        var sep = subName.LastIndexOf("__", StringComparison.Ordinal);
+        if (sep <= 0 || sep + 2 >= subName.Length) return false;
+        publisherId = subName[(sep + 2)..];
+        var left = subName[..sep];
+        var parts = left.Split('_');
+        if (parts.Length < 2) return false;
+        pkgName = parts[0];
+        if (!pkgName.Equals("Claude", StringComparison.OrdinalIgnoreCase) &&
+            !pkgName.Equals("AnthropicPBC.Claude", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return Version.TryParse(parts[1], out version);
+    }
+
+    public static (bool AutoUpdateBlocked, bool HklmBlocksHkcu, string PendingUpdateVersion, bool ActiveArchiveBroken, bool CoworkServiceRunning) DetectClaudeStability()
     {
         var autoUpdateBlocked = false;
         var hklmBlocksHkcu = false;
         var pendingVersion = "";
+        var activeArchiveBroken = false;
+        var coworkRunning = IsCoworkServiceRunning();
         try
         {
             var hklmHasAny = false;
@@ -243,31 +351,78 @@ public static class Installer
 
         try
         {
-            var versions = new List<Version>();
-            using var packagesKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            if (packagesKey is not null)
+            // 1. 先从当前用户活动包仓库（HKCU）获取正在生效的商店版包信息，并核查其核心归档是否被清零损坏
+            Version? activeVersion = null;
+            string activePkgName = "";
+            string activePublisher = "";
+            string activeRoot = "";
+
+            using (var userPackagesKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
             {
-                foreach (var subName in packagesKey.GetSubKeyNames())
+                if (userPackagesKey is not null)
                 {
-                    if (!subName.StartsWith("Claude_", StringComparison.OrdinalIgnoreCase) &&
-                        !subName.StartsWith("AnthropicPBC.Claude_", StringComparison.OrdinalIgnoreCase)) continue;
-                    var parts = subName.Split('_');
-                    if (parts.Length >= 2 && Version.TryParse(parts[1], out var v))
+                    foreach (var subName in userPackagesKey.GetSubKeyNames())
                     {
-                        versions.Add(v);
+                        if (!TryParseMsixPackageName(subName, out var pkgName, out var ver, out var pub) || ver is null) continue;
+                        if (activeVersion is null || ver > activeVersion)
+                        {
+                            using var sub = userPackagesKey.OpenSubKey(subName);
+                            activeVersion = ver;
+                            activePkgName = pkgName;
+                            activePublisher = pub;
+                            activeRoot = sub?.GetValue("PackageRootFolder") as string ?? "";
+                        }
                     }
                 }
             }
-            if (versions.Count > 1)
+
+            if (!string.IsNullOrWhiteSpace(activeRoot))
             {
-                versions.Sort();
-                pendingVersion = versions[^1].ToString();
+                var resDir = Path.Combine(activeRoot, "app", "resources");
+                if (!Directory.Exists(resDir)) resDir = Path.Combine(activeRoot, "resources");
+                if (Directory.Exists(resDir))
+                {
+                    if (!HasValidFrontendBundle(resDir) || IsArchiveTruncatedOrEmpty(Path.Combine(resDir, "app.asar")))
+                    {
+                        activeArchiveBroken = true;
+                    }
+                }
+            }
+
+            // 2. 从全机延迟注册仓库（HKLM PackageRepository\Packages）查找版本严格高于当前活动包且磁盘清单完好的新包。
+            //    注意：Windows 延迟挂起更新的新包只会登记在 HKLM PackageRepository 中，HKCU 中仍仅显示旧包。
+            var windowsAppsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+            Version? bestPending = activeVersion;
+            using (var machineRepoKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\PackageRepository\Packages"))
+            {
+                if (machineRepoKey is not null && activeVersion is not null)
+                {
+                    foreach (var subName in machineRepoKey.GetSubKeyNames())
+                    {
+                        if (!TryParseMsixPackageName(subName, out var pkgName, out var candVer, out var pub) || candVer is null) continue;
+                        if (!string.IsNullOrEmpty(activePkgName) && !pkgName.Equals(activePkgName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!string.IsNullOrEmpty(activePublisher) && !pub.Equals(activePublisher, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (candVer <= bestPending) continue;
+
+                        var candManifest = Path.Combine(windowsAppsRoot, subName, "AppxManifest.xml");
+                        if (File.Exists(candManifest))
+                        {
+                            bestPending = candVer;
+                        }
+                    }
+                }
+            }
+
+            if (activeVersion is not null && bestPending is not null && bestPending > activeVersion)
+            {
+                pendingVersion = bestPending.ToString();
             }
         }
         catch { }
 
-        return (autoUpdateBlocked, hklmBlocksHkcu, pendingVersion);
+        return (autoUpdateBlocked, hklmBlocksHkcu, pendingVersion, activeArchiveBroken, coworkRunning);
     }
 
     public static async Task<InstallResult> RunAsync(
@@ -335,7 +490,7 @@ public static class Installer
             var result = await RunDirectAsync(scriptParams, logPath, log, cancellationToken);
             if (result.ExitCode != 0 && NeedsElevation(result.Output))
             {
-                log("普通权限无法写入 Claude 目录，正在请求 Windows 管理员权限…");
+                log("普通权限无法完成目录写入或停止后台系统服务，正在请求 Windows 管理员权限重试…");
                 var elevatedLogPath = Path.Combine(taskDir, "install-elevated.log");
                 var elevatedParams = BuildScriptParams(installer, action, language, allowTakeOwnership, elevatedLogPath, keepAutoUpdates: effectiveKeepAutoUpdates);
                 result = await RunElevatedAsync(elevatedParams, elevatedLogPath, log, cancellationToken);
@@ -370,14 +525,19 @@ public static class Installer
         return parameters;
     }
 
-    private static bool NeedsElevation(string output) =>
+    internal static bool NeedsElevation(string output) =>
         output.Contains("拒绝访问", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("无法写入", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("写入权限", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("Access is denied", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("UnauthorizedAccessException", StringComparison.OrdinalIgnoreCase) ||
         output.Contains("接管所有权", StringComparison.OrdinalIgnoreCase) ||
-        output.Contains("takeown", StringComparison.OrdinalIgnoreCase);
+        output.Contains("takeown", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("0x80073D02", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("0x80070005", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("CoworkVMService", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("挂起更新", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("管理员权限", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsCurrentProcessElevated()
     {
@@ -389,11 +549,26 @@ public static class Installer
         catch { return false; }
     }
 
-    private static bool HasValidFrontendBundle(string resourcesDir)
+    internal static bool HasValidFrontendBundle(string resourcesDir)
     {
         if (!Directory.Exists(resourcesDir)) return false;
-        return File.Exists(Path.Combine(resourcesDir, "ion-dist.asar")) ||
-               Directory.Exists(Path.Combine(resourcesDir, "ion-dist"));
+        var asarPath = Path.Combine(resourcesDir, "ion-dist.asar");
+        if (File.Exists(asarPath))
+        {
+            try
+            {
+                // 过滤被 Windows 挂起更新截断为 0 字节的损坏归档（ASAR 头最少需 16 字节）
+                if (new FileInfo(asarPath).Length > 16) return true;
+            }
+            catch { }
+        }
+        var dirPath = Path.Combine(resourcesDir, "ion-dist");
+        if (Directory.Exists(dirPath))
+        {
+            return File.Exists(Path.Combine(dirPath, "index.html")) ||
+                   Directory.Exists(Path.Combine(dirPath, "assets"));
+        }
+        return false;
     }
 
     private static bool HasInstalledPatchArtifacts(string resourcesDir)
@@ -524,20 +699,43 @@ public static class Installer
     {
         reason = null;
         if (IsCurrentProcessElevated()) return false;
+
+        // 1. 优先检查挂起延迟更新与活动包 0 字节损坏：完成切换必须以管理员权限停止 CoworkVMService
+        var stab = DetectClaudeStability();
+        if (!string.IsNullOrEmpty(stab.PendingUpdateVersion))
+        {
+            reason = $"检测到 Claude 存在挂起延迟更新（{stab.PendingUpdateVersion}），需要管理员权限停止 CoworkVMService 并自动完成切换修复…";
+            return true;
+        }
+        if (stab.ActiveArchiveBroken)
+        {
+            reason = "检测到当前商店版 Claude 核心归档受损（可能为后台更新中断所致），直接请求管理员权限进行修复…";
+            return true;
+        }
+
         if (!TryFindClaudeResourcesForPrecheck(out var resourcesDir, out var isWindowsApps) || string.IsNullOrEmpty(resourcesDir))
             return false;
 
-        // 无补丁可卸时不提权不关进程，交由直连路径秒退。
+        // 无补丁可卸且无挂起更新时不提权不关进程，交由直连路径秒退。
         if (action == "uninstall" && !HasInstalledPatchArtifacts(resourcesDir))
             return false;
 
-        if (!IsDirectoryAccessDenied(resourcesDir))
-            return false;
+        if (IsDirectoryAccessDenied(resourcesDir))
+        {
+            reason = isWindowsApps
+                ? "检测到商店版（WindowsApps）目录当前无写入权限，直接请求 Windows 管理员权限以跳过普通权限试错…"
+                : "检测到 Claude 安装目录当前无写入权限，直接请求 Windows 管理员权限…";
+            return true;
+        }
 
-        reason = isWindowsApps
-            ? "检测到商店版（WindowsApps）目录当前无写入权限，直接请求 Windows 管理员权限以跳过普通权限试错…"
-            : "检测到 Claude 安装目录当前无写入权限，直接请求 Windows 管理员权限…";
-        return true;
+        // 商店版且 CoworkVMService 正在运行：即便目录恰好已有用户写权限，停启系统服务与归还 TrustedInstaller 所有权仍需管理员权限。
+        if (isWindowsApps && stab.CoworkServiceRunning)
+        {
+            reason = "检测到商店版后台服务 CoworkVMService 正在运行，直接请求 Windows 管理员权限以安全停服、写入并归还目录所有权…";
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>

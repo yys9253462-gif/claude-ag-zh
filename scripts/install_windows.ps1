@@ -4945,7 +4945,9 @@ function Get-ClaudePendingMsixUpdate {
         if (-not (Test-Path -LiteralPath $resDir)) {
             $resDir = Join-Path $ActiveLocation "resources"
         }
-        if (-not (Test-Path -LiteralPath $resDir) -or -not (Test-FrontendBundleAvailable $resDir)) {
+        $appAsarPath = Join-Path $resDir "app.asar"
+        $appAsarBroken = (Test-Path -LiteralPath $appAsarPath -PathType Leaf) -and ((Get-Item -LiteralPath $appAsarPath -ErrorAction SilentlyContinue).Length -le 16)
+        if (-not (Test-Path -LiteralPath $resDir) -or -not (Test-FrontendBundleAvailable $resDir) -or $appAsarBroken) {
             $result.ActiveBroken = $true
         }
     }
@@ -5030,25 +5032,57 @@ function Resolve-ClaudePendingMsixUpdate {
 
     Write-Host ""
     Write-Host "  [自愈] 检测到 Windows 存在挂起的 Claude 延迟更新（$($pending.ActiveVersion) -> $($pending.PendingVersion)）。" -ForegroundColor Yellow
-    Write-Host "         该挂起态（0x200000）会导致旧版打不开或找不到前端资源，正在自动完成注册切换..." -ForegroundColor Yellow
+    Write-Host "         该挂起态（0x200000）会导致旧版核心归档被清零而打不开，正在自动停止后台服务并完成注册切换..." -ForegroundColor Yellow
 
     Stop-ClaudeProcesses
-    try {
-        Add-AppxPackage -Register -DisableDevelopmentMode -Path $pending.PendingManifestPath -ErrorAction Stop
-        Start-Sleep -Seconds 1
-        $after = Get-ClaudeAppxPackages | Select-Object -First 1
-        if ($after -and ([string]$after.Version -eq $pending.PendingVersion)) {
-            Write-Host "  [自愈] 已完成挂起更新切换至最新版本 $($pending.PendingVersion)，将继续安装中文补丁。" -ForegroundColor Green
+
+    # 挂起切换的核心前提是彻底停掉挂在旧包容器里的 CoworkVMService（SYSTEM 权限服务）。
+    # 普通权限无法停止系统服务，若直接硬跑 Add-AppxPackage 必然撞 0x80073D02；这里提前给出
+    # 明确提权信号异常，交由独立单文件端或网页控制台自动触发 UAC 提权重试。
+    $svcState = Get-CoworkVMServiceStatus
+    $stillCowork = @(Get-ClaudeCoworkProcesses)
+    if (($svcState.Running -or $stillCowork.Count -gt 0) -and -not (Test-IsAdministrator)) {
+        throw "检测到挂起更新（$($pending.ActiveVersion) -> $($pending.PendingVersion)），但当前无管理员权限停止后台系统服务 CoworkVMService（将触发 0x80073D02）。请使用管理员权限重试以自动完成切换修复。"
+    }
+
+    $maxAttempts = 2
+    $lastError = $null
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        try {
+            Add-AppxPackage -Register -DisableDevelopmentMode -ForceApplicationShutdown -Path $pending.PendingManifestPath -ErrorAction Stop
+            Start-Sleep -Seconds 1
+            $after = Get-ClaudeAppxPackages | Select-Object -First 1
+            if ($after -and ([string]$after.Version -eq $pending.PendingVersion)) {
+                Write-Host "  [自愈] 已完成挂起更新切换至最新版本 $($pending.PendingVersion)，将继续后续操作。" -ForegroundColor Green
+                return $true
+            }
+            Write-Host "  [提示] 已触发挂起包注册，继续检测最新安装路径。" -ForegroundColor DarkYellow
             return $true
         }
-        Write-Host "  [提示] 已触发挂起包注册，继续检测最新安装路径。" -ForegroundColor DarkYellow
-        return $true
+        catch {
+            $lastError = $_
+            $errMsg = [string]$_.Exception.Message
+            $isInUse = ($errMsg -match '0x80073D02|正在使用中|resources it modifies are currently in use')
+            if ($isInUse -and $attempt -lt $maxAttempts) {
+                Write-Host "  [自愈] 首次注册遇到包容器占用（0x80073D02），正在再次强制停止 CoworkVMService 与包内残余进程后重试..." -ForegroundColor DarkYellow
+                Stop-ClaudeProcesses
+                Start-Sleep -Milliseconds 1500
+                continue
+            }
+            break
+        }
     }
-    catch {
-        Write-Host "  [警告] 自动完成挂起更新注册失败: $($_.Exception.Message)" -ForegroundColor Red
-        Write-Host "         请先在任务管理器彻底结束所有 Claude / cowork-svc 进程（或重启电脑）后再重新点击汉化。" -ForegroundColor DarkYellow
-        return $false
+
+    $finalMsg = if ($lastError) { [string]$lastError.Exception.Message } else { "未知注册错误" }
+    Write-Host "  [警告] 自动完成挂起更新注册失败: $finalMsg" -ForegroundColor Red
+    if (($finalMsg -match '0x80073D02|0x80070005|拒绝访问|Access is denied') -and -not (Test-IsAdministrator)) {
+        throw "挂起更新自动切换失败（$($pending.ActiveVersion) -> $($pending.PendingVersion)），需要管理员权限停止 CoworkVMService 并解除包占用（0x80073D02）。详细错误: $finalMsg"
     }
+    if ($pending.ActiveBroken) {
+        throw "挂起更新自动切换失败（$($pending.ActiveVersion) -> $($pending.PendingVersion)），且旧版核心归档已损坏无法继续。请以管理员权限关闭所有 Claude / CoworkVMService 进程或重启电脑后重试。详细错误: $finalMsg"
+    }
+    Write-Host "         请先在任务管理器彻底结束所有 Claude / cowork-svc 进程（或重启电脑）后再重新点击汉化。" -ForegroundColor DarkYellow
+    return $false
 }
 
 function Get-ClaudeResourcesPath {
@@ -9358,34 +9392,98 @@ function Test-ServiceControlAvailable {
     return [bool](Get-Command -Name Get-Service -ErrorAction SilentlyContinue)
 }
 
+function Test-IsAdministrator {
+    try {
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+        return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Get-CoworkVMServiceStatus {
+    $serviceName = "CoworkVMService"
+    $result = [ordered]@{
+        Available = $false
+        Found = $false
+        Status = "Unknown"
+        Running = $false
+    }
+    if (-not (Test-ServiceControlAvailable)) {
+        return $result
+    }
+    $result.Available = $true
+    $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+    if (-not $service) {
+        $result.Status = "NotFound"
+        return $result
+    }
+    $result.Found = $true
+    $result.Status = [string]$service.Status
+    # 除 Stopped 外的任何状态（Running / StartPending / ContinuePending / StopPending / PausePending）均视作活跃占用
+    $result.Running = ($service.Status -ne "Stopped")
+    return $result
+}
+
 function Stop-CoworkVMService {
     $serviceName = "CoworkVMService"
+    $result = [ordered]@{
+        Found = $false
+        WasRunning = $false
+        Stopped = $true
+        AccessDenied = $false
+        Error = ""
+    }
     if (-not (Test-ServiceControlAvailable)) {
-        return
+        return $result
     }
 
     $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
     if (-not $service) {
-        return
+        return $result
     }
 
+    $result.Found = $true
     if ($service.Status -ne "Stopped") {
+        $result.WasRunning = $true
+        $result.Stopped = $false
         try {
             Write-Host "  正在停止 $serviceName 服务..." -ForegroundColor DarkGray
             Stop-Service -Name $serviceName -Force -ErrorAction Stop
-            $deadline = (Get-Date).AddSeconds(8)
+            $deadline = (Get-Date).AddSeconds(10)
             while ((Get-Date) -lt $deadline) {
                 $cur = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
                 if (-not $cur -or $cur.Status -eq "Stopped") {
+                    $result.Stopped = $true
                     break
                 }
                 Start-Sleep -Milliseconds 300
             }
+            if (-not $result.Stopped) {
+                $curFinal = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+                $result.Stopped = (-not $curFinal -or $curFinal.Status -eq "Stopped")
+                if (-not $result.Stopped) {
+                    $result.Error = "等待 $serviceName 停止超时（当前状态: $($curFinal.Status)）"
+                    Write-Host "  [警告] $($result.Error)" -ForegroundColor DarkYellow
+                }
+            }
         }
         catch {
-            Write-Host "  [提示] 停止 $serviceName 服务: $($_.Exception.Message)" -ForegroundColor DarkGray
+            $errMsg = [string]$_.Exception.Message
+            $result.Error = $errMsg
+            $isDenied = ($errMsg -match '拒绝访问|Access is denied|Cannot open|无法打开|权限|UnauthorizedAccess|0x80070005') -or (-not (Test-IsAdministrator))
+            $result.AccessDenied = $isDenied
+            if ($isDenied) {
+                Write-Host "  [警告] 停止 $serviceName 服务失败（需要管理员权限）: $errMsg" -ForegroundColor DarkYellow
+            }
+            else {
+                Write-Host "  [提示] 停止 $serviceName 服务: $errMsg" -ForegroundColor DarkGray
+            }
         }
     }
+    return $result
 }
 
 function Start-CoworkVMService {
@@ -9824,7 +9922,7 @@ function Test-ClaudeDesktopProcessPath {
     if (-not $Path) {
         return $false
     }
-    return ($Path -match "WindowsApps\\Claude_" -or $Path -match "AnthropicClaude\\app-")
+    return ($Path -match "WindowsApps\\(?:AnthropicPBC\.)?Claude_" -or $Path -match "AnthropicClaude\\app-")
 }
 
 function Get-ClaudeDesktopProcesses {
@@ -9843,12 +9941,43 @@ function Get-ClaudeDesktopProcesses {
 }
 
 function Get-ClaudeCoworkProcesses {
+    $procs = @()
+    $cimItems = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ieq "cowork-svc.exe" })
+    $svcFound = (Get-CoworkVMServiceStatus).Found
+
+    foreach ($item in $cimItems) {
+        # cowork-svc.exe 以 NT AUTHORITY\SYSTEM 运行时，非管理员读取 Win32_Process.ExecutablePath 为空；
+        # 若本机存在 CoworkVMService 服务，不能因路径为空而误判为 0 个进程，必须将其纳入检测列表。
+        $pathMatched = Test-ClaudeDesktopProcessPath $item.ExecutablePath
+        $systemServiceFallback = ([string]::IsNullOrWhiteSpace($item.ExecutablePath) -and $svcFound)
+        if (-not ($pathMatched -or $systemServiceFallback)) {
+            continue
+        }
+        $proc = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
+        if ($proc) {
+            $procs += $proc
+        }
+    }
+
+    # 兜底：若 CIM 查询异常或权限受限，但服务存在，再通过进程名探测 cowork-svc
+    if ($procs.Count -eq 0 -and $svcFound) {
+        foreach ($proc in Get-Process -Name "cowork-svc" -ErrorAction SilentlyContinue) {
+            $procs += $proc
+        }
+    }
+    return @($procs | Sort-Object Id -Unique)
+}
+
+function Get-ClaudeAuxiliaryPackageProcesses {
+    $procs = @()
     $items = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.Name -ieq "cowork-svc.exe" -and (Test-ClaudeDesktopProcessPath $_.ExecutablePath)
+            $_.ProcessId -ne $PID -and
+            $_.Name -ine "claude.exe" -and
+            $_.Name -ine "cowork-svc.exe" -and
+            (Test-ClaudeDesktopProcessPath $_.ExecutablePath)
         })
-
-    $procs = @()
     foreach ($item in $items) {
         $proc = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
         if ($proc) {
@@ -9884,18 +10013,18 @@ function Stop-ClaudeProcessesGracefully {
 
     $desktopProcs = @(Get-ClaudeDesktopProcesses)
     $coworkProcs = @(Get-ClaudeCoworkProcesses)
-    if (($desktopProcs.Count + $coworkProcs.Count) -eq 0) {
+    $auxProcs = @(Get-ClaudeAuxiliaryPackageProcesses)
+    $svcState = Get-CoworkVMServiceStatus
+    if (($desktopProcs.Count + $coworkProcs.Count + $auxProcs.Count) -eq 0 -and -not $svcState.Running) {
         return $true
     }
 
     # 先停 CoworkVMService 服务再关桌面进程。
     #
-    # cowork-svc.exe 由 services.exe 托管，是 Claude 的自启动/自动更新组件。
-    # 如果先关桌面进程、后停服务，服务控制管理器会把 Claude 又拉起来，
-    # 接着安装器去写 Claude.exe 时文件正被新进程占着 —— 表现就是
-    # ERROR_SHARING_VIOLATION，脚本却报成「无法获得写权限」。
-    # 顺序反过来：先掐掉拉起源，再关进程。
-    Stop-CoworkVMService
+    # cowork-svc.exe 由 services.exe 托管，是 Claude 的后台打包系统服务（NT AUTHORITY\SYSTEM）。
+    # 如果先关桌面进程、后停服务，或非管理员误判无进程而跳过停服，
+    # 服务会持续占用旧版 MSIX AppX 容器，导致覆写报占用或挂起更新切换撞 0x80073D02。
+    $svcStop = Stop-CoworkVMService
 
     foreach ($proc in $desktopProcs) {
         Write-Host "  正在请求 Claude Desktop 优雅退出 (PID $($proc.Id))..." -ForegroundColor DarkGray
@@ -9932,8 +10061,22 @@ function Stop-ClaudeProcessesGracefully {
         [void](Wait-ProcessesExit $remainingDesktop 10)
     }
 
-    # cowork-svc.exe 不叫 claude.exe，旧逻辑不会停它；恢复/覆盖 app.asar 时它可能继续占用资源。
-    Stop-CoworkVMService
+    # 清理同包目录下的辅助进程（如 chrome-native-host / claude-ssh-broker），避免其继续锁定 AppX 包容器。
+    $auxProcs = @(Get-ClaudeAuxiliaryPackageProcesses)
+    if ($auxProcs.Count -gt 0) {
+        foreach ($proc in $auxProcs) {
+            Write-Host "  正在停止 Claude 包内辅助进程 $($proc.ProcessName) (PID $($proc.Id))..." -ForegroundColor DarkGray
+            try {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            } catch {
+                # 已退出或权限不足
+            }
+        }
+        [void](Wait-ProcessesExit $auxProcs 5)
+    }
+
+    # cowork-svc.exe 不叫 claude.exe，旧逻辑不会停它；恢复/覆盖或挂起更新切换时它可能继续占用容器。
+    $svcStopSecond = Stop-CoworkVMService
     $coworkProcs = @(Get-ClaudeCoworkProcesses)
     if ($coworkProcs.Count -gt 0) {
         foreach ($proc in $coworkProcs) {
@@ -9952,9 +10095,15 @@ function Stop-ClaudeProcessesGracefully {
 
     $stillDesktop = @(Get-ClaudeDesktopProcesses)
     $stillCowork = @(Get-ClaudeCoworkProcesses)
-    if (($stillDesktop.Count + $stillCowork.Count) -eq 0) {
+    $stillAux = @(Get-ClaudeAuxiliaryPackageProcesses)
+    $stillSvc = Get-CoworkVMServiceStatus
+    if (($stillDesktop.Count + $stillCowork.Count + $stillAux.Count) -eq 0 -and -not $stillSvc.Running) {
         Write-Host "  Claude Desktop/Cowork 已停止" -ForegroundColor Green
         return $true
+    }
+    if ($stillSvc.Running) {
+        $needAdminHint = if ($svcStop.AccessDenied -or $svcStopSecond.AccessDenied -or -not (Test-IsAdministrator)) { "（需要管理员权限）" } else { "" }
+        Write-Host "  [警告] CoworkVMService 仍处于 $($stillSvc.Status) 状态$needAdminHint，未能完全停止。" -ForegroundColor DarkYellow
     }
     return $false
 }
@@ -9964,7 +10113,12 @@ function Stop-ClaudeProcesses {
     if ($killed) {
         Write-Host "  Claude Desktop 已停止" -ForegroundColor Green
     } else {
-        Write-Host "  已强制停止 Claude Desktop" -ForegroundColor Green
+        $svc = Get-CoworkVMServiceStatus
+        if ($svc.Running) {
+            Write-Host "  [警告] Claude 后台服务 CoworkVMService 仍在运行，停止系统服务需要管理员权限。" -ForegroundColor DarkYellow
+        } else {
+            Write-Host "  已强制停止 Claude Desktop" -ForegroundColor Green
+        }
     }
 }
 
@@ -10291,9 +10445,21 @@ function Invoke-SelfTest {
     Write-Host "  Action=$Action Language=$LanguageCode SelfTest=$($SelfTest.IsPresent)" -ForegroundColor DarkGray
 
     Write-Host "[2/4] 探测 Claude 安装" -ForegroundColor Cyan
-    $paths = Get-ClaudeResourcesPath
-    $resourcesPath = $paths["Resources"]
-    $appPath = $paths["App"]
+    $pendingSelf = Get-ClaudePendingMsixUpdate
+    if ($pendingSelf.HasPendingUpdate -and $pendingSelf.ActiveBroken) {
+        Write-Host "  [只读诊断] 检测到挂起延迟更新（$($pendingSelf.ActiveVersion) -> $($pendingSelf.PendingVersion)），且旧版核心归档已损坏。" -ForegroundColor Yellow
+        Write-Host "  挂起新版路径: $($pendingSelf.PendingLocation)" -ForegroundColor DarkGray
+        $appPath = $pendingSelf.PendingLocation
+        $resourcesPath = Join-Path $pendingSelf.PendingLocation "app\resources"
+        if (-not (Test-Path -LiteralPath $resourcesPath)) {
+            $resourcesPath = Join-Path $pendingSelf.PendingLocation "resources"
+        }
+    }
+    else {
+        $paths = Get-ClaudeResourcesPath
+        $resourcesPath = $paths["Resources"]
+        $appPath = $paths["App"]
+    }
     Write-Host "  App: $appPath" -ForegroundColor DarkGray
     Write-Host "  Resources: $resourcesPath" -ForegroundColor DarkGray
 
@@ -10383,7 +10549,10 @@ try {
             Invoke-PreInstallCleanup
             Install-WindowsLanguagePack
         }
-        "uninstall" { Uninstall-WindowsLanguagePack }
+        "uninstall" {
+            [void](Resolve-ClaudePendingMsixUpdate)
+            Uninstall-WindowsLanguagePack
+        }
         "disable-updates" { Set-ClaudeAutoUpdates $false }
         "enable-updates" { Set-ClaudeAutoUpdates $true }
         "sync-skills" { Sync-CCSwitchSkills }

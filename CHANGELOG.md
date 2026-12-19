@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.1 — 2026-12-19
+
+- **彻底根治微软商店版 Claude 后台自动更新后旧归档被清零打不开且重跑汉化无法自愈的 6 处连环缺陷**：
+  - **修复普通权限对系统后台服务“失明”跳过停服**：[install_windows.ps1](scripts/install_windows.ps1) 新增低权限服务态探测（`Get-CoworkVMServiceStatus`）与包内辅助进程扫描（`Get-ClaudeAuxiliaryPackageProcesses`），杜绝因读取 `NT AUTHORITY\SYSTEM` 账户运行的 `cowork-svc.exe` 路径为空而误判零进程早退；`Stop-CoworkVMService` 改为返回结构化状态并明确区分权限拒绝。
+  - **加固挂起延迟更新自愈与卸载恢复链路**：`Resolve-ClaudePendingMsixUpdate` 在检测到普通权限无法停服时提前抛出提权信号异常交由外壳自动弹管理员授权；注册新包补齐 `-ForceApplicationShutdown` 强制清占参数并在遇 `0x80073D02` 时自动二轮停服重试；`uninstall` 恢复官方分支同样前置执行挂起自愈；`Get-ClaudePendingMsixUpdate` 补齐 `0` 字节 `app.asar` 损坏识别；只读自检（`Invoke-SelfTest`）同步兼容挂起受损态诊断。
+  - **修复桌面单文件外壳挂起漏报与前置/重试提权盲区**：[Program.cs](standalone/Program.cs) 同步扫描全机延迟注册仓库（`HKLM\...\PackageRepository\Packages`）识别待切换新包，接入零外部依赖 `advapi32.dll` 低权限查询 `CoworkVMService` 状态，`HasValidFrontendBundle` 拒绝 `0` 字节截断归档，`ShouldElevateUpfront` 对挂起更新、归档损坏与运行中商店后台服务直接前置提权，`NeedsElevation` 补齐 `0x80073D02` / `0x80070005` / `CoworkVMService` / `挂起更新` / `管理员权限` 自动提权重试。
+  - **界面防手滑取消防偷更保护与网页端同步修复**：[MainForm.cs](standalone/MainForm.cs) 检测到挂起态或 `0` 字节归档时醒目提示，取消勾选防后台偷更时弹出二次风险确认；[runner.mjs](lib/runner.mjs) 顺手修复 `PowerShell 5.1` 下 `antigravity` 探测脚本哈希表内 `if` 语法报错并补充挂起版本与服务运行态返回；[app.js](lib/app.js) 与 [index.html](lib/index.html) 同步引导提权。
+- **质量守卫自动化测试扩充至 80 项（含 6 项反向报红自证）**：[claude-stability.test.mjs](test/claude-stability.test.mjs) 新增非管理员停服状态机、挂起更新自愈提权门禁与 `0x80073D02` 重试、`0` 字节 `app.asar` 识别、双端提权契约及真机 `PowerShell 5.1` 探测校验；外壳含关键稳定性修复，本次更新清单最低兼容外壳版本升级至 `0.12.1`。
+
 ## 0.12.0 — 2026-12-18
 
 - **全面适配反重力客户端 `Antigravity v2.41.3.0`（官方全站词库总覆盖率跃升至 97.81%）**：

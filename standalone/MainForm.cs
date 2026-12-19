@@ -18,7 +18,7 @@ public sealed class MainForm : Form
     private readonly Button restore = new() { Text = "恢复官方文件", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button close = new() { Text = "退出", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button install = new() { Text = "开始汉化   →", Dock = DockStyle.Fill, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
-    private readonly CheckBox blockAutoUpdate = new() { Text = "汉化后暂停官方后台自动更新（防更新卡死打不开，卸载自动恢复）", Checked = true, ForeColor = Ink };
+    private readonly CheckBox blockAutoUpdate = new() { Text = "汉化后暂停官方后台自动更新（强烈建议勾选，防更新打不开）", Checked = true, ForeColor = Ink };
     private readonly CheckBox ownership = new() { Text = "需要时接管 WindowsApps 目录所有权（完成后自动归还系统所有权）", Dock = DockStyle.Fill, Height = 38, ForeColor = Muted };
     private readonly ProgressBar progress = new() { Dock = DockStyle.Bottom, Style = ProgressBarStyle.Marquee, Height = 4, Visible = false };
     private readonly ComboBox targetApp = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 240 };
@@ -37,6 +37,7 @@ public sealed class MainForm : Form
     private UpdateCheckResult? lastUpdateCheck;
     private bool checkingUpdate;
     private bool busy;
+    private bool suppressAutoUpdateWarning;
 
     public MainForm()
     {
@@ -301,6 +302,24 @@ public sealed class MainForm : Form
         blockAutoUpdate.Width = 316;
         blockAutoUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         blockAutoUpdate.Height = 46;
+        blockAutoUpdate.CheckedChanged += (_, _) =>
+        {
+            if (suppressAutoUpdateWarning || busy || IsAntigravity || blockAutoUpdate.Checked) return;
+            var confirm = MessageBox.Show(
+                "微软商店版（MSIX）Claude 在后台自动更新时，系统会把已汉化的旧版核心文件清零，导致下次直接打不开（需要再次以管理员权限运行本工具完成切换）。\n\n" +
+                "保持勾选仅写入官方原生策略 disableAutoUpdates=1，不会影响第三方中转配置，卸载时会自动还原。\n\n" +
+                "确定要取消勾选、允许 Claude 继续在后台自动更新吗？",
+                "取消防偷更保护风险提醒",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (confirm != DialogResult.Yes)
+            {
+                suppressAutoUpdateWarning = true;
+                try { blockAutoUpdate.Checked = true; }
+                finally { suppressAutoUpdateWarning = false; }
+            }
+        };
         right.Controls.Add(blockAutoUpdate);
         ownership.Dock = DockStyle.None;
         ownership.Location = new Point(2, 118);
@@ -366,6 +385,7 @@ public sealed class MainForm : Form
             ownership.Checked = false;
             ownership.Visible = false;
             var det = Installer.DetectAntigravity();
+            targetHint.ForeColor = Muted;
             targetHint.Text = det.Installed
                 ? $"已检测到 Antigravity（{(string.IsNullOrEmpty(det.Version) ? "桌面版" : det.Version)} · {(det.Patched ? "已汉化" : "未汉化")}）。点击开始后才会修改。"
                 : "未在默认用户目录检测到 Antigravity；点击开始后会再次检查。";
@@ -383,9 +403,21 @@ public sealed class MainForm : Form
                 : stab.HklmBlocksHkcu
                     ? "防后台偷更保护：受机器企业策略接管"
                     : "防后台偷更保护：未开启（汉化时将按右侧勾选自动开启）";
-            targetHint.Text = string.IsNullOrEmpty(stab.PendingUpdateVersion)
-                ? $"点击开始后才会关闭并修改 Claude Desktop。{guardText}。"
-                : $"检测到挂起中的新版本（{stab.PendingUpdateVersion}），点击开始汉化将自动完成切换修复。";
+            if (!string.IsNullOrEmpty(stab.PendingUpdateVersion))
+            {
+                targetHint.ForeColor = Accent;
+                targetHint.Text = $"检测到挂起新版本（{stab.PendingUpdateVersion}）可能导致打不开，点击汉化或恢复将自动提权切换修复。";
+            }
+            else if (stab.ActiveArchiveBroken)
+            {
+                targetHint.ForeColor = Accent;
+                targetHint.Text = "检测到当前商店版核心归档受损（0 字节），点击汉化或恢复将自动提权修复。";
+            }
+            else
+            {
+                targetHint.ForeColor = Muted;
+                targetHint.Text = $"点击开始后才会关闭并修改 Claude Desktop。{guardText}。";
+            }
         }
     }
 

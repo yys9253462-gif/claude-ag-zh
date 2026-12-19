@@ -1,8 +1,8 @@
-# Claude & Antigravity 中文助手 · macOS 便携版 0.12.0
+# Claude & Antigravity 中文助手 · macOS 便携版 0.12.1
 
 这是 Mac 专用的双端启动器与离线汉化资源包，不依赖 Windows 可执行程序或 Magpie。
 
-- **Antigravity 简体中文全面汉化（v0.12.0 同源 · 适配 `v2.41.3`）**：
+- **Antigravity 简体中文全面汉化（v0.12.1 同源 · 适配 `v2.41.3`）**：
   - 7,664 条主界面与斜杠命令词条 + 1,371 条动态正则规则，官方全站词库总覆盖率达 97.81%，完整覆盖全部核心斜杠命令、20 个内置技能、官方市场插件与窗口控件新模块；
   - 完整内嵌 `/swarm` 蜂群面板专精翻译器与协议响应拦截钩子，本地与远程安全外壳协议（SSH）蜂群双端生效；
   - 原生菜单栏、托盘、加载页汉化及对话/章节标题原生自动中文生成；
@@ -23,8 +23,8 @@
 ## 使用方法
 
 - **内置在线检查更新与 8 兆资源热更新**：在操作菜单末尾选择「检查并在线更新汉化资源」，自动拉取最新更新清单并经 `SHA-256` 逐字节校验后原地更新脚本与词库，无需重新下载整包镜像；如外壳本体有大版本改动，将自动提示前往下载页。
-- **方式一（推荐 · 原生 `.dmg` 镜像）**：双击打开 `ClaudeDesktop-ZH-CN-macOS-0.12.0.dmg`，将 `ClaudeDesktop-ZH-CN.app` 拖入右侧 `Applications` 文件夹后打开（也可直接在镜像窗口双击 `打开中文助手.command`）。
-- **方式二（便携 `.zip` 压缩包）**：解压 `ClaudeDesktop-ZH-CN-macOS-0.12.0.zip`，保持 `.app` 与其内部目录完整。
+- **方式一（推荐 · 原生 `.dmg` 镜像）**：双击打开 `ClaudeDesktop-ZH-CN-macOS-0.12.1.dmg`，将 `ClaudeDesktop-ZH-CN.app` 拖入右侧 `Applications` 文件夹后打开（也可直接在镜像窗口双击 `打开中文助手.command`）。
+- **方式二（便携 `.zip` 压缩包）**：解压 `ClaudeDesktop-ZH-CN-macOS-0.12.1.zip`，保持 `.app` 与其内部目录完整。
 
 1. 打开后按以下流程操作：
 2. 双击 `ClaudeDesktop-ZH-CN.app`（或双击备用入口 `打开中文助手.command`）。
@@ -55,7 +55,7 @@
 python3 -I macos/package.py
 ```
 
-产物位于 `artifacts/macos/ClaudeDesktop-ZH-CN-macOS-0.12.0.zip` 与同名 `.sha256` 校验文件。
+产物位于 `artifacts/macos/ClaudeDesktop-ZH-CN-macOS-0.12.1.zip` 与同名 `.sha256` 校验文件。
 
 仅做只读资源完整性检查（不关闭也不修改本机任何应用）：
 
