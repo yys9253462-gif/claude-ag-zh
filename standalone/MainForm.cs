@@ -15,10 +15,11 @@ public sealed class MainForm : Form
 
     private readonly Label status = new() { Dock = DockStyle.Fill, Text = "准备就绪 · 选择目标应用与语言后开始", Font = new Font("Microsoft YaHei UI", 10F), ForeColor = Ink, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TextBox log = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(251, 249, 245), ForeColor = Ink, Font = new Font("Consolas", 9.5F) };
+    private readonly Button upgradeClaude = new() { Text = "升级官方版", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Accent, Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold) };
     private readonly Button restore = new() { Text = "恢复官方文件", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button close = new() { Text = "退出", Dock = DockStyle.Fill, Height = 40, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink };
     private readonly Button install = new() { Text = "开始汉化   →", Dock = DockStyle.Fill, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold) };
-    private readonly CheckBox blockAutoUpdate = new() { Text = "汉化后暂停官方后台自动更新（强烈建议勾选，防更新打不开）", Checked = true, ForeColor = Ink };
+    private readonly CheckBox blockAutoUpdate = new() { Text = "暂停后台偷更（防清零打不开；要更新点底部「升级官方版」）", Checked = true, ForeColor = Ink };
     private readonly CheckBox ownership = new() { Text = "需要时接管 WindowsApps 目录所有权（完成后自动归还系统所有权）", Dock = DockStyle.Fill, Height = 38, ForeColor = Muted };
     private readonly ProgressBar progress = new() { Dock = DockStyle.Bottom, Style = ProgressBarStyle.Marquee, Height = 4, Visible = false };
     private readonly ComboBox targetApp = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Microsoft YaHei UI", 10.5F), Width = 240 };
@@ -35,6 +36,7 @@ public sealed class MainForm : Form
     private TableLayoutPanel rootLayout = null!;
     private RowStyle updateBannerRow = null!;
     private UpdateCheckResult? lastUpdateCheck;
+    private ClaudeOfficialUpdateCheckResult? lastClaudeOfficialCheck;
     private bool checkingUpdate;
     private bool busy;
     private bool suppressAutoUpdateWarning;
@@ -67,7 +69,10 @@ public sealed class MainForm : Form
         RefreshVersionBadge();
         UpdateTargetUI();
 
-        Shown += async (_, _) => await CheckUpdateAsync(silent: true);
+        Shown += async (_, _) =>
+        {
+            await Task.WhenAll(CheckUpdateAsync(silent: true), CheckClaudeOfficialUpdateAsync(silent: true));
+        };
         FormClosing += (_, e) =>
         {
             if (!busy) return;
@@ -270,6 +275,66 @@ public sealed class MainForm : Form
         }
     }
 
+    private async Task CheckClaudeOfficialUpdateAsync(bool silent)
+    {
+        try
+        {
+            var res = await ClaudeOfficialUpdater.CheckAsync();
+            lastClaudeOfficialCheck = res;
+            if (IsDisposed || Disposing) return;
+            UpdateTargetUI();
+            if (!silent && !string.IsNullOrWhiteSpace(res.Message))
+            {
+                AppendLog($"[Claude 官方版检查] {res.Message}");
+            }
+        }
+        catch { }
+    }
+
+    private async Task OnUpgradeClaudeClickedAsync()
+    {
+        if (busy || IsAntigravity) return;
+        upgradeClaude.Enabled = false;
+        status.Text = "正在检测 Claude 官方最新正式版本…";
+        try
+        {
+            var info = await ClaudeOfficialUpdater.CheckAsync();
+            lastClaudeOfficialCheck = info;
+            UpdateTargetUI();
+
+            var detailLine = info.Status switch
+            {
+                "pending_ready" => $"本机已就绪挂起官方新版 {info.PendingVersion}（当前 {info.CurrentVersion}），将直接免重下安全切换。",
+                "update_available" => $"发现官方新版 {info.LatestVersion}（当前 {(string.IsNullOrEmpty(info.CurrentVersion) ? "未知" : info.CurrentVersion)}{(info.Size > 0 ? $"，安装包约 {info.Size / 1024.0 / 1024.0:F0} MB" : "")}），将从官方源下载并校验 Anthropic 数字签名与 SHA-256 后安全升级。",
+                "up_to_date" => $"当前 Claude（{info.CurrentVersion}）已是官方最新正式版。继续将重新校对中文补丁并保持防偷更保护。",
+                _ => $"未能预先读取官方版本号（{info.Message}），点击「是」将由提权安装器再次尝试检测并升级。",
+            };
+
+            var confirm = MessageBox.Show(
+                $"{detailLine}\n\n" +
+                "安全升级流程将执行以下步骤（彻底避免半夜偷更清零文件打不开）：\n" +
+                "1. 请求 Windows 管理员权限并彻底关闭 Claude 及后台服务 CoworkVMService；\n" +
+                "2. 无占用干净安装已验签的官方新版（或直接切换本地挂起新版）；\n" +
+                $"3. 自动重新注入{LanguageName}（{LanguageCode}）补丁并保持防后台偷更保护，最后重新打开 Claude。\n\n" +
+                "请先保存正在进行的对话与工作，确定开始一键安全升级吗？",
+                "一键安全升级 Claude 官方版",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+            {
+                status.Text = "已取消升级。";
+                return;
+            }
+        }
+        finally
+        {
+            if (!IsDisposed && !Disposing) upgradeClaude.Enabled = !busy;
+        }
+
+        await RunAsync("upgrade-claude", skipRunningPrompt: true);
+        await CheckClaudeOfficialUpdateAsync(silent: true);
+    }
+
     private Control LanguageCard()
     {
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(26, 18, 26, 16), BackColor = Color.White, Margin = new Padding(26, 0, 26, 0) };
@@ -306,9 +371,9 @@ public sealed class MainForm : Form
         {
             if (suppressAutoUpdateWarning || busy || IsAntigravity || blockAutoUpdate.Checked) return;
             var confirm = MessageBox.Show(
-                "微软商店版（MSIX）Claude 在后台自动更新时，系统会把已汉化的旧版核心文件清零，导致下次直接打不开（需要再次以管理员权限运行本工具完成切换）。\n\n" +
-                "保持勾选仅写入官方原生策略 disableAutoUpdates=1，不会影响第三方中转配置，卸载时会自动还原。\n\n" +
-                "确定要取消勾选、允许 Claude 继续在后台自动更新吗？",
+                "微软商店版（MSIX）Claude 在后台自动更新时，系统会把已汉化的旧版核心文件清零，导致下次直接打不开。\n\n" +
+                "保持勾选并非永久不更新：它仅写入官方原生策略 disableAutoUpdates=1 挡住半夜偷更，不会影响第三方中转配置；以后想升官方新版，只需点本程序底部「升级官方版」即可一键安全升级并自动重新汉化！\n\n" +
+                "确定仍要取消勾选、允许 Claude 继续在后台静默自动更新吗？",
                 "取消防偷更保护风险提醒",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
@@ -351,14 +416,18 @@ public sealed class MainForm : Form
 
     private Control Footer()
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(26, 14, 26, 20), BackColor = Background };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Padding = new Padding(26, 14, 26, 20), BackColor = Background };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        layout.Controls.Add(new Label { Text = "本地补丁 · 保留备份 · 在线热更自动校验 SHA-256", ForeColor = Muted, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
-        layout.Controls.Add(restore, 1, 0);
-        layout.Controls.Add(close, 2, 0);
-        restore.Margin = close.Margin = new Padding(8, 0, 0, 0);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 188));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 152));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+        layout.Controls.Add(new Label { Text = "本地补丁 · 保留备份 · 支持一键安全升级官方版与在线热更", ForeColor = Muted, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+        layout.Controls.Add(upgradeClaude, 1, 0);
+        layout.Controls.Add(restore, 2, 0);
+        layout.Controls.Add(close, 3, 0);
+        upgradeClaude.Margin = restore.Margin = close.Margin = new Padding(8, 0, 0, 0);
+        upgradeClaude.FlatAppearance.BorderColor = Accent;
+        upgradeClaude.Click += async (_, _) => await OnUpgradeClaudeClickedAsync();
         close.Click += (_, _) => Close();
         restore.Click += async (_, _) =>
         {
@@ -384,6 +453,7 @@ public sealed class MainForm : Form
             blockAutoUpdate.Visible = false;
             ownership.Checked = false;
             ownership.Visible = false;
+            upgradeClaude.Visible = false;
             var det = Installer.DetectAntigravity();
             targetHint.ForeColor = Muted;
             targetHint.Text = det.Installed
@@ -397,26 +467,39 @@ public sealed class MainForm : Form
             blockAutoUpdate.Enabled = !busy;
             ownership.Visible = true;
             ownership.Enabled = !busy;
+            upgradeClaude.Visible = true;
+            upgradeClaude.Enabled = !busy;
             var stab = Installer.DetectClaudeStability();
             var guardText = stab.AutoUpdateBlocked
-                ? "防后台偷更保护：已开启"
+                ? "防半夜偷更：已开启"
                 : stab.HklmBlocksHkcu
-                    ? "防后台偷更保护：受机器企业策略接管"
-                    : "防后台偷更保护：未开启（汉化时将按右侧勾选自动开启）";
+                    ? "防半夜偷更：受企业策略接管"
+                    : "防半夜偷更：未开启（汉化时自动开启）";
+
+            var official = lastClaudeOfficialCheck;
             if (!string.IsNullOrEmpty(stab.PendingUpdateVersion))
             {
+                upgradeClaude.Text = $"升级官方版 ({stab.PendingUpdateVersion})";
                 targetHint.ForeColor = Accent;
-                targetHint.Text = $"检测到挂起新版本（{stab.PendingUpdateVersion}）可能导致打不开，点击汉化或恢复将自动提权切换修复。";
+                targetHint.Text = $"检测到挂起新版（{stab.PendingUpdateVersion}）导致打不开，点「升级官方版」或「开始汉化」自动切换修复。";
             }
             else if (stab.ActiveArchiveBroken)
             {
+                upgradeClaude.Text = "升级官方版";
                 targetHint.ForeColor = Accent;
-                targetHint.Text = "检测到当前商店版核心归档受损（0 字节），点击汉化或恢复将自动提权修复。";
+                targetHint.Text = "检测到当前商店版核心归档受损（0 字节），点击「升级官方版」或「开始汉化」将自动提权修复。";
+            }
+            else if (official is not null && official.Status == "update_available" && !string.IsNullOrEmpty(official.LatestVersion))
+            {
+                upgradeClaude.Text = $"升级官方版 ({official.LatestVersion})";
+                targetHint.ForeColor = Accent;
+                targetHint.Text = $"发现 Claude 官方新版 {official.LatestVersion}！点底部「升级官方版」可一键安全升级并自动重汉化。";
             }
             else
             {
+                upgradeClaude.Text = "升级官方版";
                 targetHint.ForeColor = Muted;
-                targetHint.Text = $"点击开始后才会关闭并修改 Claude Desktop。{guardText}。";
+                targetHint.Text = $"点击开始后才会关闭并修改 Claude Desktop。{guardText}；想更新请点底部「升级官方版」。";
             }
         }
     }
@@ -445,25 +528,35 @@ public sealed class MainForm : Form
         }
 
         busy = true;
-        install.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = blockAutoUpdate.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
+        install.Enabled = upgradeClaude.Enabled = restore.Enabled = targetApp.Enabled = language.Enabled = blockAutoUpdate.Enabled = ownership.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = false;
         progress.Style = ProgressBarStyle.Marquee;
         progress.Visible = true;
-        status.Text = action == "install" ? $"正在为 {TargetName} 安装{LanguageName}，请稍候…" : $"正在恢复 {TargetName} 官方文件…";
+        status.Text = action switch
+        {
+            "upgrade-claude" => $"正在安全升级 Claude 官方版并自动安装{LanguageName}，请稍候…",
+            "install" => $"正在为 {TargetName} 安装{LanguageName}，请稍候…",
+            _ => $"正在恢复 {TargetName} 官方文件…",
+        };
         log.Clear();
         var (effectiveVer, hotUpdated) = Updater.GetCurrentVersionState();
-        AppendLog(action == "install"
-            ? $"开始：使用 v{effectiveVer}{(hotUpdated ? "（热更资源）" : "")} 检测 {TargetName} 并安装{LanguageName}（{LanguageCode}）。"
-            : $"开始：为 {TargetName} 恢复官方文件。");
+        AppendLog(action switch
+        {
+            "upgrade-claude" => $"开始：使用 v{effectiveVer}{(hotUpdated ? "（热更资源）" : "")} 一键安全升级 Claude 官方版并自动安装{LanguageName}（{LanguageCode}）。",
+            "install" => $"开始：使用 v{effectiveVer}{(hotUpdated ? "（热更资源）" : "")} 检测 {TargetName} 并安装{LanguageName}（{LanguageCode}）。",
+            _ => $"开始：为 {TargetName} 恢复官方文件。",
+        });
         var payloadRoot = Installer.PayloadRoot;
         try
         {
             var result = await Installer.RunAsync(action, LanguageCode, ownership.Checked,
                 Path.Combine(Path.GetTempPath(), "ClaudeDesktop-ZH-CN"),
                 Path.Combine(payloadRoot, "scripts"), Path.Combine(payloadRoot, "resources"),
-                AppendLog, target: TargetCode, keepAutoUpdates: !IsAntigravity && action == "install" && !blockAutoUpdate.Checked);
+                AppendLog, target: TargetCode, keepAutoUpdates: !IsAntigravity && (action == "install" || action == "upgrade-claude") && !blockAutoUpdate.Checked);
             var success = result.ExitCode == 0;
             status.Text = success
-                ? (action == "install" ? $"{TargetName} {LanguageName}安装完成。" : $"已恢复 {TargetName} 官方文件。")
+                ? (action == "upgrade-claude"
+                    ? $"Claude 官方版已安全升级并完成{LanguageName}汉化。"
+                    : action == "install" ? $"{TargetName} {LanguageName}安装完成。" : $"已恢复 {TargetName} 官方文件。")
                 : "操作未完成，请查看日志。";
             AppendLog(success ? "执行器返回成功。" : $"执行器退出码：{result.ExitCode}");
             if (!success && result.Output.Contains("被进程占用", StringComparison.Ordinal))
@@ -477,7 +570,7 @@ public sealed class MainForm : Form
         {
             busy = false;
             progress.Visible = false;
-            install.Enabled = restore.Enabled = targetApp.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = true;
+            install.Enabled = upgradeClaude.Enabled = restore.Enabled = targetApp.Enabled = checkUpdateBtn.Enabled = updatePrimaryBtn.Enabled = true;
             UpdateTargetUI();
         }
     }

@@ -58,8 +58,9 @@
     <label class="language"><input type="radio" name="language" value="zh-CN" checked><span><strong>简体中文</strong><small>zh-CN</small></span></label>
     <label class="language" id="lang-tw-row"><input type="radio" name="language" value="zh-TW"><span><strong>繁體中文（台灣）</strong><small>zh-TW</small></span></label>
     <label class="language" id="lang-hk-row"><input type="radio" name="language" value="zh-HK"><span><strong>繁體中文（香港）</strong><small>zh-HK</small></span></label>
-    <label class="check" id="block-auto-update-row"><input id="block-auto-update" type="checkbox" checked>汉化后暂停 Claude 官方后台自动更新（强烈建议勾选，防商店版更新清零文件打不开，卸载自动恢复）</label>
-    <div class="actions"><button class="primary" id="install" type="button">安装中文补丁</button><button id="uninstall" type="button">恢复官方文件</button><button class="quiet" id="refresh" type="button">刷新状态</button></div>
+    <label class="check" id="block-auto-update-row"><input id="block-auto-update" type="checkbox" checked>汉化后暂停后台偷更（防清零打不开；想升级点下方「安全升级官方版」，卸载自动恢复）</label>
+    <div class="actions"><button class="primary" id="install" type="button">安装中文补丁</button><button id="upgrade-claude" type="button">安全升级官方版</button><button id="uninstall" type="button">恢复官方文件</button><button class="quiet" id="refresh" type="button">刷新状态</button></div>
+    <p class="muted" id="claude-official-hint" hidden></p>
     <p class="muted" id="post-install-hint">安装后若未自动切换，请在 Claude 左下角 Language 中选择中文。</p>
     <div class="confirm-box" id="confirm-box" hidden role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
       <strong id="confirm-title">请确认本机操作</strong>

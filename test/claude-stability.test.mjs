@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRunner } from "../lib/runner.mjs";
+import { assertTrustedOfficialClaudeUrl, createRunner } from "../lib/runner.mjs";
+import { createApp } from "../lib/server.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const INSTALLER_PATH = join(REPO_ROOT, "scripts", "install_windows.ps1");
@@ -33,6 +36,38 @@ ${bodyScript}
       env: { ...process.env, ...envOverrides },
     }
   );
+}
+
+function runExtractedPsAsync(functionNames, bodyScript, envOverrides = {}) {
+  const harness = `
+$ErrorActionPreference = 'Stop'
+$scriptPath = '${INSTALLER_PATH.replaceAll("'", "''")}'
+$raw = Get-Content -LiteralPath $scriptPath -Raw -Encoding UTF8
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseInput($raw, [ref]$tokens, [ref]$errors)
+if ($errors.Count -gt 0) { throw "Parse errors: $($errors[0])" }
+$wanted = @(${functionNames.map((n) => `'${n}'`).join(", ")})
+$funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and ($wanted -contains $n.Name) }, $true)
+foreach ($f in $funcs) { Invoke-Expression $f.Extent.Text }
+${bodyScript}
+`;
+  return new Promise((resolve) => {
+    const child = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", harness],
+      {
+        windowsHide: true,
+        env: { ...process.env, ...envOverrides },
+      }
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 test("防后台偷更官方策略全生命周期：仅写纯净官方键、完整保留原值/企业策略并支持精确还原", async (t) => {
@@ -456,7 +491,8 @@ test("单文件端与网页端同步具备 HKLM 挂起识别、服务探测前�
 
   // 3. ShouldElevateUpfront 必须对挂起更新、0 字节损坏和运行中 CoworkVMService 前置 UAC 提权
   const upfrontStart = program.indexOf("ShouldElevateUpfront(string action");
-  const upfrontBody = program.slice(upfrontStart, upfrontStart + 1600);
+  const upfrontEnd = program.indexOf("ExecuteHiddenPowerShellAsync(", upfrontStart);
+  const upfrontBody = program.slice(upfrontStart, upfrontEnd);
   assert.match(upfrontBody, /stab\.PendingUpdateVersion/, "存在挂起更新时必须前置提权");
   assert.match(upfrontBody, /stab\.ActiveArchiveBroken/, "核心归档 0 字节损坏时必须前置提权");
   assert.match(upfrontBody, /stab\.CoworkServiceRunning/, "商店版 CoworkVMService 运行中时必须前置提权");
@@ -493,4 +529,356 @@ test("网页端真实探测脚本在 Windows PowerShell 5.1 下零语法报错�
   assert.ok(det.targets && det.targets.claude && det.targets.antigravity, "detect() 必须返回 claude 与 antigravity 双目标结构");
   assert.equal(typeof det.targets.claude.coworkServiceRunning, "boolean", "必须返回 coworkServiceRunning 布尔状态");
   assert.equal(typeof det.targets.claude.pendingUpdateVersion, "string", "必须返回 pendingUpdateVersion 字符串");
+});
+
+test("官方升级地址安全白名单严格拦截恶意域名、HTTP降级、凭据注入与非法MSIX路径（Node与PS双端）", async (t) => {
+  // Node 端正反对照
+  assert.doesNotThrow(() => assertTrustedOfficialClaudeUrl("https://api.anthropic.com/api/desktop/win32/x64/msix/update?device_id=1", "api"));
+  assert.doesNotThrow(() => assertTrustedOfficialClaudeUrl("https://downloads.claude.ai/releases/win32/x64/19.39161.7/Claude-test.msix", "download"));
+
+  for (const [badUrl, kind] of [
+    ["http://api.anthropic.com/api/desktop/win32/x64/msix/update", "api"],
+    ["https://evil.example.com/api/desktop/win32/x64/msix/update", "api"],
+    ["https://user:pass@api.anthropic.com/api/desktop/win32/x64/msix/update", "api"],
+    ["https://downloads.claude.ai/releases/win32/x64/19.39161.7/Claude.exe", "download"],
+    ["https://downloads.claude.ai/other/Claude.msix", "download"],
+    ["https://evil.example.com/releases/Claude.msix", "download"],
+  ]) {
+    assert.throws(() => assertTrustedOfficialClaudeUrl(badUrl, kind), `Node 端必须拦截非法地址: ${badUrl}`);
+  }
+
+  if (process.platform !== "win32") {
+    t.skip("仅在 Windows 平台执行 PowerShell 白名单与签名校验测试");
+    return;
+  }
+
+  const workDir = await mkdtemp(join(tmpdir(), "claude-zh-sig-"));
+  try {
+    const fakeNotZip = join(workDir, "notzip.msix");
+    const fakeZipUnsigned = join(workDir, "unsigned.msix");
+    const zipPayload = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("FAKE_MSIX_PAYLOAD_DATA_FOR_TEST")]);
+    const zipSha = createHash("sha256").update(zipPayload).digest("hex");
+    await writeFile(fakeNotZip, Buffer.from("NOT_A_ZIP_HEADER"), "binary");
+    await writeFile(fakeZipUnsigned, zipPayload);
+
+    const psBody = `
+$env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL = ''
+# 1. 版本归一化（3段与4段等价）
+$v3 = ConvertTo-NormalizedClaudeVersion '19.39161.7'
+$v4 = ConvertTo-NormalizedClaudeVersion '19.39161.7.0'
+if ($null -eq $v3 -or $v3 -ne $v4) { throw "Version normalization mismatch: $v3 vs $v4" }
+
+# 2. 白名单拦截非法地址
+[void](Test-ClaudeOfficialUpdateUrl -Url 'https://api.anthropic.com/api/desktop/win32/x64/msix/update?device_id=abc' -Kind api)
+[void](Test-ClaudeOfficialUpdateUrl -Url 'https://downloads.claude.ai/releases/win32/x64/19.39161.7/Claude.msix' -Kind download)
+foreach ($pair in @(
+  @('http://api.anthropic.com/update', 'api'),
+  @('https://evil.example.com/update', 'api'),
+  @('https://u:p@api.anthropic.com/update', 'api'),
+  @('https://downloads.claude.ai/releases/Claude.exe', 'download'),
+  @('https://evil.example.com/releases/Claude.msix', 'download')
+)) {
+  $blocked = $false
+  try { [void](Test-ClaudeOfficialUpdateUrl -Url $pair[0] -Kind $pair[1]) } catch { $blocked = $true }
+  if (-not $blocked) { throw "PS should have blocked: $($pair[0])" }
+}
+
+# 3. 魔数头/体积/SHA-256/真实 Authenticode 签名四重门禁
+$blockedMagic = $false
+try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeNotZip.replaceAll("'", "''")}' -SkipAuthenticodeForTest) } catch { $blockedMagic = $true }
+if (-not $blockedMagic) { throw "Should reject non-ZIP magic" }
+
+$blockedSize = $false
+try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSize 99999 -SkipAuthenticodeForTest) } catch { $blockedSize = $true }
+if (-not $blockedSize) { throw "Should reject size mismatch" }
+
+$blockedSha = $false
+try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 ('0' * 64) -SkipAuthenticodeForTest) } catch { $blockedSha = $true }
+if (-not $blockedSha) { throw "Should reject sha256 mismatch" }
+
+# 正确体积与哈希在 -SkipAuthenticodeForTest 下通过，但在真实签名模式下必须被 Get-AuthenticodeSignature 拒绝！
+[void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 '${zipSha}' -ExpectedSize ${zipPayload.length} -SkipAuthenticodeForTest)
+
+$blockedUnsigned = $false
+try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 '${zipSha}' -ExpectedSize ${zipPayload.length}) } catch {
+  if ($_.Exception.Message -match '数字签名') { $blockedUnsigned = $true }
+}
+if (-not $blockedUnsigned) { throw "Should reject unsigned MSIX via Get-AuthenticodeSignature" }
+
+Write-Output 'OFFICIAL_SECURITY_GATES_OK'
+`;
+    const res = runExtractedPs(
+      ["ConvertTo-NormalizedClaudeVersion", "Test-ClaudeOfficialUpdateUrl", "Assert-ClaudeMsixPackageAuthentic"],
+      psBody
+    );
+    assert.equal(res.status, 0, `官方升级安全门禁测试失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /OFFICIAL_SECURITY_GATES_OK/);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("Invoke-ClaudeSafeUpgrade 三大路径行为闭环：挂起免重下、非管理员提前提权门禁、管理员下载校验重试装包与清零临时文件", async (t) => {
+  if (process.platform !== "win32") {
+    t.skip("仅在 Windows 平台执行 PowerShell 安全升级闭环测试");
+    return;
+  }
+
+  const msixBytes = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(65536, 0x41)]);
+  const msixSha = createHash("sha256").update(msixBytes).digest("hex");
+  let downloadHits = 0;
+
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith("/api/update")) {
+      const addr = server.address();
+      const body = JSON.stringify({
+        currentRelease: "19.39161.7",
+        releases: [
+          {
+            version: "19.39161.7",
+            updateTo: {
+              name: "Claude 19.39161.7",
+              version: "19.39161.7",
+              pub_date: "2026-12-21T18:03:02Z",
+              url: `http://127.0.0.1:${addr.port}/releases/Claude-19.39161.7.msix`,
+              sha256: msixSha,
+              size: msixBytes.length,
+            },
+          },
+        ],
+      });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.end(body);
+      return;
+    }
+    if (req.url?.startsWith("/releases/Claude-19.39161.7.msix")) {
+      downloadHits++;
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(msixBytes.length) });
+      res.end(msixBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const apiUrl = `http://127.0.0.1:${port}/api/update`;
+
+  try {
+    const psBody = `
+$script:SimActiveVer = '19.39161.4.0'
+$script:SimPendingVer = ''
+$script:SimIsAdmin = $false
+$script:SimSvcRunning = $true
+$script:ResolvePendingCalls = 0
+$script:AddAppxCalls = 0
+$script:LastInstalledMsixPath = ''
+$script:SawForceShutdown = $false
+
+function Write-Host { param([Parameter(ValueFromRemainingArguments=$true)]$Args) }
+function Test-IsAdministrator { return $script:SimIsAdmin }
+function Get-CoworkVMServiceStatus {
+  $st = if ($script:SimSvcRunning) { 'Running' } else { 'Stopped' }
+  return [ordered]@{ Available=$true; Found=$true; Status=$st; Running=$script:SimSvcRunning }
+}
+function Stop-ClaudeProcesses { $script:SimSvcRunning = $false }
+function Get-ClaudeAppxPackages { return @([pscustomobject]@{ Version = $script:SimActiveVer }) }
+function Get-ClaudePendingMsixUpdate {
+  $has = -not [string]::IsNullOrWhiteSpace($script:SimPendingVer)
+  return [ordered]@{
+    HasPendingUpdate = $has
+    ActiveVersion = $script:SimActiveVer
+    PendingVersion = $script:SimPendingVer
+    ActiveBroken = $false
+  }
+}
+function Resolve-ClaudePendingMsixUpdate {
+  $script:ResolvePendingCalls++
+  if ($script:SimPendingVer) { $script:SimActiveVer = $script:SimPendingVer; $script:SimPendingVer = '' }
+  return $true
+}
+function Add-AppxPackage {
+  param([string]$Path, [switch]$ForceApplicationShutdown, [string]$ErrorAction)
+  $script:AddAppxCalls++
+  $script:LastInstalledMsixPath = $Path
+  if ($ForceApplicationShutdown.IsPresent) { $script:SawForceShutdown = $true }
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "MSIX missing at install time" }
+  if ($script:AddAppxCalls -eq 1) {
+    throw '部署失败，原因是 HRESULT: 0x80073D02, 无法安装程序包，原因是它修改的资源当前正在使用中。'
+  }
+  $script:SimActiveVer = '19.39161.7.0'
+}
+
+# 路径 A：已有挂起新版 19.39161.7.0 -> 直接走挂起切齐，不下载
+$script:SimPendingVer = '19.39161.7.0'
+$rA = Invoke-ClaudeSafeUpgrade
+if ($rA.Action -ne 'resolved_pending' -or $script:ResolvePendingCalls -ne 1) {
+  throw "Path A failed: $($rA | ConvertTo-Json -Compress)"
+}
+
+# 路径 B：无挂起新版，非管理员且服务运行 -> 在下载前抛提权异常
+$script:SimActiveVer = '19.39161.4.0'
+$script:SimPendingVer = ''
+$script:SimIsAdmin = $false
+$script:SimSvcRunning = $true
+$caughtB = ''
+try { [void](Invoke-ClaudeSafeUpgrade) } catch { $caughtB = $_.Exception.Message }
+if ($caughtB -notmatch '管理员权限' -or $caughtB -notmatch 'CoworkVMService') {
+  throw "Path B expected elevation error, got: $caughtB"
+}
+
+# 路径 C：管理员下载 -> SHA-256 校验 -> 遇 0x80073D02 带 -ForceApplicationShutdown 重试成功 -> 自动清理临时目录
+$script:SimIsAdmin = $true
+$script:SimSvcRunning = $true
+$rC = Invoke-ClaudeSafeUpgrade
+if ($rC.Action -ne 'upgraded' -or $rC.TargetVersion -ne '19.39161.7.0') {
+  throw "Path C failed: $($rC | ConvertTo-Json -Compress)"
+}
+if ($script:AddAppxCalls -ne 2 -or -not $script:SawForceShutdown) {
+  throw "Path C retry/force flag check failed: calls=$($script:AddAppxCalls) force=$($script:SawForceShutdown)"
+}
+if (Test-Path -LiteralPath $script:LastInstalledMsixPath) {
+  throw "Path C did not clean up temporary MSIX file: $($script:LastInstalledMsixPath)"
+}
+
+Write-Output 'SAFE_UPGRADE_PATHS_ALL_OK'
+`;
+    const res = await runExtractedPsAsync(
+      [
+        "ConvertTo-NormalizedClaudeVersion",
+        "Test-ClaudeOfficialUpdateUrl",
+        "Invoke-ClaudeSafeHttpRequest",
+        "Get-ClaudeOfficialUpdateInfo",
+        "Assert-ClaudeMsixPackageAuthentic",
+        "Invoke-ClaudeSafeUpgrade",
+      ],
+      psBody,
+      {
+        CLAUDE_ZH_OFFICIAL_UPDATE_API_URL: apiUrl,
+        CLAUDE_ZH_TEST_SKIP_MSIX_SIG: "1",
+      }
+    );
+    assert.equal(res.status, 0, `安全升级三大路径测试失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /SAFE_UPGRADE_PATHS_ALL_OK/);
+    // 只有路径 C 触发了一次下载；路径 A（挂起免重下）与路径 B（提权门禁）均 0 次下载！
+    assert.equal(downloadHits, 1, `路径 A 与 B 均不应下载安装包，预期总下载 1 次，实测 ${downloadHits} 次`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("网页端 /api/claude/check-update 与 upgrade-claude 端到端闭环，且单文件端具备完整升级契约", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "claude-zh-web-upgrade-"));
+  const calls = [];
+  let mockPending = "";
+  let mockCurrent = "19.39161.4.0";
+
+  const mockOfficial = createServer((_req, res) => {
+    const addr = mockOfficial.address();
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({
+      currentRelease: "19.39161.7",
+      releases: [{
+        version: "19.39161.7",
+        updateTo: {
+          url: `http://127.0.0.1:${addr.port}/releases/Claude-19.39161.7.msix`,
+          sha256: "a".repeat(64),
+          size: 333000000,
+        },
+      }],
+    }));
+  });
+  await new Promise((resolve) => mockOfficial.listen(0, "127.0.0.1", resolve));
+  const officialPort = mockOfficial.address().port;
+
+  try {
+    const runner = createRunner({
+      platform: "win32",
+      stateDir: dir,
+      officialUpdateApiUrl: `http://127.0.0.1:${officialPort}/api/update`,
+      execute: async (command, args) => {
+        if (args.includes("-Command") && String(args.at(-1)).includes("Get-AppxPackage")) {
+          return {
+            code: 0,
+            output: JSON.stringify({
+              claude: { installed: true, version: mockCurrent, pendingUpdateVersion: mockPending, coworkServiceRunning: true },
+              antigravity: { installed: false },
+            }),
+          };
+        }
+        calls.push({ command, args });
+        return { code: 0, output: "upgrade ok" };
+      },
+      sleep: async () => {},
+    });
+
+    const app = createApp({ runner, token: "test-secret-token" });
+    const started = await app.listen(0);
+    const baseUrl = `http://127.0.0.1:${started.port}`;
+    const headers = { "x-claude-zh-token": "test-secret-token", "content-type": "application/json" };
+
+    try {
+      // 无口令访问必须 403
+      const unauth = await fetch(`${baseUrl}/api/claude/check-update`);
+      assert.equal(unauth.status, 403);
+
+      // 场景 1：发现官方新版 19.39161.7.0
+      const r1 = await (await fetch(`${baseUrl}/api/claude/check-update`, { headers })).json();
+      assert.equal(r1.status, "update_available");
+      assert.equal(r1.latestVersion, "19.39161.7.0");
+
+      // 场景 2：本机已有挂起新版 19.39161.7.0 -> 返回 pending_ready
+      mockPending = "19.39161.7.0";
+      const r2 = await (await fetch(`${baseUrl}/api/claude/check-update`, { headers })).json();
+      assert.equal(r2.status, "pending_ready");
+
+      // 场景 3：本机已是 19.39161.7.0 -> 返回 up_to_date
+      mockPending = "";
+      mockCurrent = "19.39161.7.0";
+      const r3 = await (await fetch(`${baseUrl}/api/claude/check-update`, { headers })).json();
+      assert.equal(r3.status, "up_to_date");
+
+      // 场景 4：触发 upgrade-claude 动作（拒绝 Antigravity，允许 Claude 且默认不传 -KeepAutoUpdates）
+      const badTarget = await fetch(`${baseUrl}/api/task`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ target: "antigravity", action: "upgrade-claude", language: "zh-CN" }),
+      });
+      assert.equal(badTarget.status, 400);
+
+      const okTask = await fetch(`${baseUrl}/api/task`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ target: "claude", action: "upgrade-claude", language: "zh-CN", elevated: false }),
+      });
+      assert.equal(okTask.status, 202);
+      await runner.active.done;
+      assert.equal(calls[0].args.includes("upgrade-claude"), true);
+      assert.equal(calls[0].args.includes("-KeepAutoUpdates"), false);
+    } finally {
+      await started.close();
+    }
+
+    // 单文件端升级契约与脚本主入口顺序验证
+    const script = (await readFile(INSTALLER_PATH, "utf8")).replaceAll("\r\n", "\n");
+    const idxSwitch = script.indexOf("switch ($Action) {");
+    const switchBlock = script.slice(idxSwitch, idxSwitch + 600);
+    assert.match(
+      switchBlock,
+      /"upgrade-claude"\s*\{\s*\[void\]\(Invoke-ClaudeSafeUpgrade\)\s*Invoke-PreInstallCleanup\s*Install-WindowsLanguagePack\s*\}/,
+      "upgrade-claude 分支必须按序执行：安全升级官方版 -> 安装前清理 -> 重新安装中文补丁并保持防偷更"
+    );
+
+    const officialCs = (await readFile(join(REPO_ROOT, "standalone", "ClaudeOfficialUpdater.cs"), "utf8")).replaceAll("\r\n", "\n");
+    const programCs = (await readFile(join(REPO_ROOT, "standalone", "Program.cs"), "utf8")).replaceAll("\r\n", "\n");
+    const mainFormCs = (await readFile(join(REPO_ROOT, "standalone", "MainForm.cs"), "utf8")).replaceAll("\r\n", "\n");
+    assert.match(officialCs, /api\.anthropic\.com/, "单文件官方检查器必须绑定官方白名单主机");
+    assert.match(officialCs, /downloads\.claude\.ai/, "单文件官方检查器必须校验官方下载主机");
+    assert.match(programCs, /action == "upgrade-claude"/, "单文件端必须支持 upgrade-claude 且前置 UAC 提权");
+    assert.match(mainFormCs, /OnUpgradeClaudeClickedAsync/, "单文件界面必须提供一键安全升级官方版交互");
+  } finally {
+    await new Promise((resolve) => mockOfficial.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -425,6 +425,26 @@ public static class Installer
         return (autoUpdateBlocked, hklmBlocksHkcu, pendingVersion, activeArchiveBroken, coworkRunning);
     }
 
+    public static string DetectInstalledMsixClaudeVersion()
+    {
+        try
+        {
+            Version? best = null;
+            using var userPackagesKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            if (userPackagesKey is not null)
+            {
+                foreach (var subName in userPackagesKey.GetSubKeyNames())
+                {
+                    if (!TryParseMsixPackageName(subName, out _, out var ver, out _) || ver is null) continue;
+                    if (best is null || ver > best) best = ver;
+                }
+            }
+            return best?.ToString() ?? "";
+        }
+        catch { return ""; }
+    }
+
     public static async Task<InstallResult> RunAsync(
         string action,
         string language,
@@ -438,9 +458,10 @@ public static class Installer
         bool keepAutoUpdates = false)
     {
         if (target is not ("claude" or "antigravity")) throw new ArgumentException("不支持的目标应用", nameof(target));
-        if (action is not ("install" or "uninstall")) throw new ArgumentException("不支持的操作", nameof(action));
+        if (action is not ("install" or "uninstall" or "upgrade-claude")) throw new ArgumentException("不支持的操作", nameof(action));
         if (language is not ("zh-CN" or "zh-TW" or "zh-HK")) throw new ArgumentException("不支持的语言", nameof(language));
         if (target == "antigravity" && language != "zh-CN") throw new ArgumentException("Antigravity 当前仅支持简体中文（zh-CN）", nameof(language));
+        if (target == "antigravity" && action == "upgrade-claude") throw new ArgumentException("Antigravity 不支持 Claude 官方版安全升级操作", nameof(action));
         if (action == "uninstall" && allowTakeOwnership) throw new ArgumentException("恢复不接管目录所有权");
         if (target == "antigravity" && allowTakeOwnership) throw new ArgumentException("Antigravity 不需要接管目录所有权");
 
@@ -471,7 +492,7 @@ public static class Installer
 
             var logPath = Path.Combine(taskDir, "install.log");
             var installer = Path.Combine(payloadDir, "scripts", "install_windows.ps1");
-            var effectiveKeepAutoUpdates = action == "install" && keepAutoUpdates;
+            var effectiveKeepAutoUpdates = (action == "install" || action == "upgrade-claude") && keepAutoUpdates;
             var scriptParams = BuildScriptParams(installer, action, language, allowTakeOwnership, logPath, keepAutoUpdates: effectiveKeepAutoUpdates);
 
             // 勾选接管所有权时直接提权；未勾选时先做毫秒级目录写权限预检，
@@ -699,6 +720,13 @@ public static class Installer
     {
         reason = null;
         if (IsCurrentProcessElevated()) return false;
+
+        // 0. 一键安全升级 Claude 官方版必须停用系统服务 CoworkVMService、安全装包并重写受保护目录，直接前置提权
+        if (action == "upgrade-claude")
+        {
+            reason = "一键安全升级 Claude 官方版并自动重新汉化需要 Windows 管理员权限（停用后台服务、校验安装新包并写回中文），正在请求授权…";
+            return true;
+        }
 
         // 1. 优先检查挂起延迟更新与活动包 0 字节损坏：完成切换必须以管理员权限停止 CoworkVMService
         var stab = DetectClaudeStability();

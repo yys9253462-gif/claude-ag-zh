@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 — 2026-12-22
+
+- **新增「默认防半夜偷更 + 一键安全升级 Claude 官方版并自动重汉化」（终结更新打不开两难，核心脚本 / 视窗单文件 / 本地网页控制台全同步）**：
+  - **三重金融级安全防线**：[install_windows.ps1](scripts/install_windows.ps1) 新增 `upgrade-claude` 动作及官方版本匿名只读查询与升级引擎（`Get-ClaudeOfficialUpdateInfo` / `Test-ClaudeOfficialUpdateUrl` / `Assert-ClaudeMsixPackageAuthentic` / `Invoke-ClaudeSafeUpgrade`）：强制加密协议与官方域名白名单（查询仅限 `api.anthropic.com`、下载仅限 `downloads.claude.ai/releases/*.msix`，逐跳拦截非官方重定向并拒绝内嵌凭据）→ 校验压缩包魔数头、官方精确体积与 64 位 `SHA-256` 摘要 → 调用系统 `Get-AuthenticodeSignature` 严格校验有效数字签名且发布者归属 `Anthropic, PBC`。
+  - **零清零挂起一键切齐与自动重汉化**：若本机已存在挂起官方新版（且版本不低于官方最新），直接免重复下载 333 兆安装包走停服切齐；需要下载时先校验管理员停服门禁并流式下载打印进度，彻底停服后执行 `Add-AppxPackage -ForceApplicationShutdown` 无占用干净切齐（遇 `0x80073D02` 自动二轮停服重试），随即自动重新注入中文补丁并保持开启官方防半夜偷更策略 `disableAutoUpdates=1`，结束后强制清理临时安装包。
+  - **视窗单文件桌面端新增「升级官方版」入口与静默新版检测**：新增 [ClaudeOfficialUpdater.cs](standalone/ClaudeOfficialUpdater.cs)，启动静默检查官方最新版并在 [MainForm.cs](standalone/MainForm.cs) 底部高亮提示新版号；[Program.cs](standalone/Program.cs) 对 `upgrade-claude` 自动前置请求管理员权限，复选框与确认文案明确引导平时保持防偷更、想升级点底部「升级官方版」。
+  - **本地网页控制台全同步（含国内系统代理 `403` 自动回退）**：[server.mjs](lib/server.mjs) 与 [runner.mjs](lib/runner.mjs) 新增受随机口令与同源保护的 `GET /api/claude/check-update` 接口（直连地区 `403` 或网络异常时自动回退系统代理栈查询），[app.js](lib/app.js) 与 [index.html](lib/index.html) 同步新增「安全升级官方版」按钮。
+- **全面适配 Claude Desktop `19.39161.7.0`（三语桌面词库 100.00% 满分覆盖）**：
+  - 补齐文件夹访问授权弹窗新增 `6` 条桌面壳层词条（2,971 → **2,977 键**，简/台繁/港繁三语对齐并统一去敬称「您」），同步刷新三语清单文件计数。
+- **质量守卫自动化测试扩充至 83 项（含 5 项安全升级反向报红自证）**：[claude-stability.test.mjs](test/claude-stability.test.mjs) 全面覆盖双端白名单、真实 `Get-AuthenticodeSignature` 拒装未签名包、`Invoke-ClaudeSafeUpgrade` 三大路径闭环及网页端 `/api/claude/check-update` 端到端链路；外壳新增核心升级交互，更新清单最低兼容外壳版本升级至 `0.13.0`。
+
 ## 0.12.1 — 2026-12-19
 
 - **彻底根治微软商店版 Claude 后台自动更新后旧归档被清零打不开且重跑汉化无法自愈的 6 处连环缺陷**：

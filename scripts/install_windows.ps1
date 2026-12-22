@@ -7,7 +7,7 @@ param(
     [switch]$Interactive,
 
     [Parameter(Position = 0)]
-    [ValidateSet("install", "uninstall", "disable-updates", "enable-updates", "sync-skills", "unsync-skills")]
+    [ValidateSet("install", "uninstall", "upgrade-claude", "disable-updates", "enable-updates", "sync-skills", "unsync-skills")]
     [string]$Action = "install",
 
     [Parameter(Position = 1)]
@@ -5083,6 +5083,506 @@ function Resolve-ClaudePendingMsixUpdate {
     }
     Write-Host "         请先在任务管理器彻底结束所有 Claude / cowork-svc 进程（或重启电脑）后再重新点击汉化。" -ForegroundColor DarkYellow
     return $false
+}
+
+function ConvertTo-NormalizedClaudeVersion {
+    param([string]$RawVersion)
+
+    if ([string]::IsNullOrWhiteSpace($RawVersion)) {
+        return $null
+    }
+    $clean = $RawVersion.Trim() -replace '^[vV]', ''
+    $m = [regex]::Match($clean, '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?')
+    if (-not $m.Success) {
+        return $null
+    }
+    $rev = if ($m.Groups[4].Success -and $m.Groups[4].Value) { [int]$m.Groups[4].Value } else { 0 }
+    return [Version]::new([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value, $rev)
+}
+
+function Test-ClaudeOfficialUpdateUrl {
+    param(
+        [string]$Url,
+        [ValidateSet("api", "download")]
+        [string]$Kind = "api",
+        [switch]$AllowLoopbackForTest
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Url)) {
+        throw "官方更新地址为空，已拒绝访问。"
+    }
+
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url.Trim(), [UriKind]::Absolute, [ref]$uri)) {
+        throw "官方更新地址格式不合法: $Url"
+    }
+
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+        throw "拒绝包含内嵌凭据的不安全地址: $($uri.Host)"
+    }
+
+    $isLoopback = $uri.IsLoopback -or ($uri.Host -ieq "127.0.0.1") -or ($uri.Host -ieq "localhost")
+    $loopbackAllowed = $AllowLoopbackForTest.IsPresent -or (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL))
+    if ($isLoopback -and $loopbackAllowed) {
+        if ($uri.Scheme -ne "http" -and $uri.Scheme -ne "https") {
+            throw "本地测试地址仅允许 HTTP/HTTPS 协议: $Url"
+        }
+        return $uri
+    }
+
+    if ($uri.Scheme -ne "https") {
+        throw "官方更新地址必须使用加密 HTTPS 协议，已拦截: $Url"
+    }
+
+    if ($Kind -eq "api") {
+        if ($uri.Host -ine "api.anthropic.com") {
+            throw "官方更新查询接口主机不在受信任白名单（仅允许 api.anthropic.com），已拦截: $($uri.Host)"
+        }
+    }
+    else {
+        if ($uri.Host -ine "downloads.claude.ai") {
+            throw "官方安装包下载主机不在受信任白名单（仅允许 downloads.claude.ai），已拦截: $($uri.Host)"
+        }
+        if (-not $uri.AbsolutePath.StartsWith("/releases/", [StringComparison]::OrdinalIgnoreCase) -or
+            -not $uri.AbsolutePath.EndsWith(".msix", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "官方安装包路径不符合 MSIX 发布规范，已拦截: $($uri.AbsolutePath)"
+        }
+    }
+
+    return $uri
+}
+
+function Invoke-ClaudeSafeHttpRequest {
+    param(
+        [string]$Url,
+        [ValidateSet("api", "download")]
+        [string]$Kind = "api",
+        [int]$TimeoutMs = 30000,
+        [int]$MaxRedirects = 3,
+        [string]$DestinationPath = "",
+        [long]$ExpectedSize = 0,
+        [switch]$AllowLoopbackForTest
+    )
+
+    try {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+    }
+    catch {}
+
+    $currentUrl = $Url
+    $maxBytes = if ($Kind -eq "api") { 524288 } else { 1610612736 } # 查询上限 512KB，安装包上限 1.5GB
+
+    for ($hop = 0; $hop -le $MaxRedirects; $hop++) {
+        $validUri = Test-ClaudeOfficialUpdateUrl -Url $currentUrl -Kind $Kind -AllowLoopbackForTest:$AllowLoopbackForTest
+        $req = [System.Net.HttpWebRequest]::Create($validUri)
+        $req.Method = "GET"
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = $TimeoutMs
+        $req.ReadWriteTimeout = if ($Kind -eq "download") { 120000 } else { $TimeoutMs }
+        $req.UserAgent = "ClaudeDesktop-ZH-CN-SafeUpgrader/1.0"
+        if ($validUri.IsLoopback) {
+            # 本地回环测试不走系统代理，防止代理服务器拦截 127.0.0.1
+            $req.Proxy = [System.Net.GlobalProxySelection]::GetEmptyWebProxy()
+        }
+
+        $resp = $null
+        try {
+            $resp = [System.Net.HttpWebResponse]$req.GetResponse()
+            $code = [int]$resp.StatusCode
+            if ($code -in @(301, 302, 303, 307, 308)) {
+                $loc = $resp.Headers["Location"]
+                $resp.Close()
+                $resp = $null
+                if ([string]::IsNullOrWhiteSpace($loc)) {
+                    throw "官方更新请求收到空重定向目标（HTTP $code）。"
+                }
+                $nextUri = [Uri]::new($validUri, $loc)
+                $currentUrl = $nextUri.AbsoluteUri
+                continue
+            }
+
+            if ($code -eq 204) {
+                return [ordered]@{ StatusCode = 204; Content = ""; FilePath = ""; BytesWritten = 0L }
+            }
+            if ($code -lt 200 -or $code -ge 300) {
+                throw "官方更新接口返回异常状态码: HTTP $code"
+            }
+
+            if ($Kind -eq "api") {
+                $stream = $resp.GetResponseStream()
+                $ms = New-Object System.IO.MemoryStream
+                try {
+                    $buf = New-Object byte[] 16384
+                    $total = 0L
+                    while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+                        $total += $n
+                        if ($total -gt $maxBytes) {
+                            throw "官方更新响应体积异常超过限制（> $maxBytes 字节）。"
+                        }
+                        $ms.Write($buf, 0, $n)
+                    }
+                    $text = [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+                    return [ordered]@{ StatusCode = $code; Content = $text; FilePath = ""; BytesWritten = $total }
+                }
+                finally {
+                    $ms.Dispose()
+                    if ($stream) { $stream.Dispose() }
+                }
+            }
+            else {
+                if ([string]::IsNullOrWhiteSpace($DestinationPath)) {
+                    throw "下载模式必须指定目标落盘路径。"
+                }
+                $totalExpected = if ($ExpectedSize -gt 0) { $ExpectedSize } elseif ($resp.ContentLength -gt 0) { [long]$resp.ContentLength } else { 0L }
+                $partPath = "$DestinationPath.part-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+                $dir = Split-Path -Parent $DestinationPath
+                if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+                    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                }
+                $stream = $resp.GetResponseStream()
+                $fs = $null
+                $written = 0L
+                $lastPct = -10
+                try {
+                    $fs = [System.IO.File]::Open($partPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                    $buf = New-Object byte[] 131072
+                    while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+                        $written += $n
+                        if ($written -gt $maxBytes) {
+                            throw "下载安装包体积超过安全上限（1.5 GB），已中断。"
+                        }
+                        $fs.Write($buf, 0, $n)
+                        if ($totalExpected -gt 0) {
+                            $pct = [int][Math]::Floor(($written * 100.0) / $totalExpected)
+                            if ($pct -ge ($lastPct + 10) -or $pct -eq 100) {
+                                $lastPct = $pct
+                                $mbDone = [Math]::Round($written / 1MB, 1)
+                                $mbAll = [Math]::Round($totalExpected / 1MB, 1)
+                                Write-Host ("  [升级] 正在下载官方 MSIX 安装包: {0}% ({1} / {2} MB)..." -f $pct, $mbDone, $mbAll) -ForegroundColor DarkGray
+                            }
+                        }
+                    }
+                    $fs.Flush()
+                    $fs.Dispose()
+                    $fs = $null
+                    Move-Item -LiteralPath $partPath -Destination $DestinationPath -Force
+                    return [ordered]@{ StatusCode = $code; Content = ""; FilePath = $DestinationPath; BytesWritten = $written }
+                }
+                catch {
+                    if ($fs) { try { $fs.Dispose() } catch {} }
+                    if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+                    throw
+                }
+                finally {
+                    if ($stream) { $stream.Dispose() }
+                }
+            }
+        }
+        finally {
+            if ($resp) { $resp.Close() }
+        }
+    }
+
+    throw "官方更新请求重定向次数超过上限（$MaxRedirects 次），已中止。"
+}
+
+function Get-ClaudeOfficialUpdateInfo {
+    param(
+        [string]$CurrentVersion = "",
+        [string]$Architecture = "",
+        [string]$ApiUrlOverride = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Architecture)) {
+        $procArch = [string]$env:PROCESSOR_ARCHITECTURE
+        $Architecture = if ($procArch -match 'ARM64') { "arm64" } else { "x64" }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($CurrentVersion)) {
+        $pkg = Get-ClaudeAppxPackages | Select-Object -First 1
+        if ($pkg) {
+            $CurrentVersion = [string]$pkg.Version
+        }
+    }
+
+    $curVerObj = ConvertTo-NormalizedClaudeVersion $CurrentVersion
+    $queryVer = if ($curVerObj) { $curVerObj.ToString() } else { "0.0.0.0" }
+    $osVer = try { [System.Environment]::OSVersion.Version.ToString() } catch { "10.0.26100" }
+    # 每次查询均生成全新匿名随机标识，不读取不上传用户真实设备码或接口密钥
+    $anonDeviceId = [guid]::NewGuid().ToString()
+
+    $apiUrl = if (-not [string]::IsNullOrWhiteSpace($ApiUrlOverride)) {
+        $ApiUrlOverride.Trim()
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL)) {
+        $env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL.Trim()
+    }
+    else {
+        "https://api.anthropic.com/api/desktop/win32/$Architecture/msix/update?device_id=$([Uri]::EscapeDataString($anonDeviceId))&version=$([Uri]::EscapeDataString($queryVer))&os_version=$([Uri]::EscapeDataString($osVer))"
+    }
+
+    $allowLoopback = (-not [string]::IsNullOrWhiteSpace($ApiUrlOverride)) -or (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL))
+    $httpRes = Invoke-ClaudeSafeHttpRequest -Url $apiUrl -Kind "api" -TimeoutMs 25000 -AllowLoopbackForTest:$allowLoopback
+
+    $result = [ordered]@{
+        Status = "up_to_date"
+        CurrentVersion = if ($curVerObj) { $curVerObj.ToString() } else { $CurrentVersion }
+        LatestVersion = ""
+        HasUpdate = $false
+        DownloadUrl = ""
+        Sha256 = ""
+        Size = 0L
+        PublishedAt = ""
+        Architecture = $Architecture
+    }
+
+    if ($httpRes.StatusCode -eq 204 -or [string]::IsNullOrWhiteSpace($httpRes.Content)) {
+        $result.Status = "no_update"
+        return $result
+    }
+
+    $json = $httpRes.Content | ConvertFrom-Json
+    $latestRaw = ""
+    if ($json.PSObject.Properties["currentRelease"] -and $json.currentRelease) {
+        $latestRaw = [string]$json.currentRelease
+    }
+    elseif ($json.PSObject.Properties["version"] -and $json.version) {
+        $latestRaw = [string]$json.version
+    }
+
+    $latestVerObj = ConvertTo-NormalizedClaudeVersion $latestRaw
+    if (-not $latestVerObj) {
+        throw "官方更新接口未返回有效版本号: $latestRaw"
+    }
+
+    $updateTo = $null
+    if ($json.PSObject.Properties["releases"] -and $json.releases) {
+        foreach ($rel in @($json.releases)) {
+            if ($rel -and $rel.PSObject.Properties["version"] -and [string]$rel.version -eq $latestRaw) {
+                $updateTo = $rel.updateTo
+                break
+            }
+        }
+        if (-not $updateTo -and @($json.releases).Count -gt 0) {
+            $updateTo = @($json.releases)[0].updateTo
+        }
+    }
+
+    $dlUrl = if ($updateTo -and $updateTo.PSObject.Properties["url"]) { [string]$updateTo.url } else { "" }
+    $sha = if ($updateTo -and $updateTo.PSObject.Properties["sha256"]) { ([string]$updateTo.sha256).Trim().ToLowerInvariant() } else { "" }
+    $size = if ($updateTo -and $updateTo.PSObject.Properties["size"]) { [long]$updateTo.size } else { 0L }
+    $pubAt = if ($updateTo -and $updateTo.PSObject.Properties["pub_date"]) { [string]$updateTo.pub_date } else { "" }
+
+    if ($dlUrl) {
+        [void](Test-ClaudeOfficialUpdateUrl -Url $dlUrl -Kind "download" -AllowLoopbackForTest:$allowLoopback)
+    }
+
+    $result.LatestVersion = $latestVerObj.ToString()
+    $result.DownloadUrl = $dlUrl
+    $result.Sha256 = $sha
+    $result.Size = $size
+    $result.PublishedAt = $pubAt
+    $result.HasUpdate = ($null -eq $curVerObj) -or ($latestVerObj -gt $curVerObj)
+    $result.Status = if ($result.HasUpdate) { "update_available" } else { "up_to_date" }
+    return $result
+}
+
+function Assert-ClaudeMsixPackageAuthentic {
+    param(
+        [string]$MsixPath,
+        [string]$ExpectedSha256 = "",
+        [long]$ExpectedSize = 0L,
+        [switch]$SkipAuthenticodeForTest
+    )
+
+    if (-not (Test-Path -LiteralPath $MsixPath -PathType Leaf)) {
+        throw "待验证的官方安装包不存在: $MsixPath"
+    }
+
+    $item = Get-Item -LiteralPath $MsixPath -ErrorAction Stop
+    if ($item.Length -lt 4) {
+        throw "官方安装包文件异常过小（$($item.Length) 字节），已拒绝安装。"
+    }
+    if ($ExpectedSize -gt 0 -and $item.Length -ne $ExpectedSize) {
+        throw "官方安装包体积校验不匹配（预期 $ExpectedSize 字节，实测 $($item.Length) 字节），已拒绝安装。"
+    }
+
+    # 校验 MSIX/ZIP 魔数头 PK\x03\x04
+    $magic = New-Object byte[] 4
+    $fs = [System.IO.File]::OpenRead($MsixPath)
+    try {
+        $read = $fs.Read($magic, 0, 4)
+        if ($read -ne 4 -or $magic[0] -ne 0x50 -or $magic[1] -ne 0x4B -or $magic[2] -ne 0x03 -or $magic[3] -ne 0x04) {
+            throw "下载文件不是合法的 MSIX/ZIP 安装包格式（魔数头校验失败），已拒绝安装。"
+        }
+    }
+    finally {
+        $fs.Dispose()
+    }
+
+    # 校验官方提供的 64 位 SHA-256 摘要
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+        $expectClean = $ExpectedSha256.Trim().ToLowerInvariant()
+        if ($expectClean -notmatch '^[0-9a-f]{64}$') {
+            throw "官方校验和格式异常: $ExpectedSha256"
+        }
+        $actualSha = (Get-FileHash -LiteralPath $MsixPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha -ne $expectClean) {
+            throw "官方安装包 SHA-256 完整性校验失败（预期 $expectClean，实测 $actualSha），可能被篡改或下载残缺，已拒绝安装。"
+        }
+        Write-Host "  [校验] 官方安装包 SHA-256 逐字节校验通过 ($($actualSha.Substring(0,16))...)" -ForegroundColor Green
+    }
+
+    # 校验 Windows Authenticode 数字签名：必须有效且签名主体归属 Anthropic, PBC
+    if (-not $SkipAuthenticodeForTest.IsPresent) {
+        $sig = Get-AuthenticodeSignature -LiteralPath $MsixPath
+        if ($null -eq $sig -or $sig.Status -ne "Valid") {
+            $stText = if ($sig) { "$($sig.Status) ($($sig.StatusMessage))" } else { "无签名信息" }
+            throw "官方安装包数字签名校验未通过（状态: $stText），已拒绝安装。"
+        }
+        $subject = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { "" }
+        if ($subject -notmatch 'Anthropic,\s*PBC') {
+            throw "安装包签名发布者不是 Anthropic, PBC（实测: $subject），已拒绝安装。"
+        }
+        Write-Host "  [校验] 官方 Authenticode 数字签名有效（发布者: Anthropic, PBC）" -ForegroundColor Green
+    }
+
+    return $true
+}
+
+function Invoke-ClaudeSafeUpgrade {
+    Write-Host "=== Claude Desktop 官方版一键安全升级（升级后将自动重新汉化） ===" -ForegroundColor Cyan
+
+    $activePkg = Get-ClaudeAppxPackages | Select-Object -First 1
+    if (-not $activePkg) {
+        throw "当前未检测到微软商店版（MSIX）Claude Desktop。官网传统解包版请直接运行官方安装程序后再点击汉化。"
+    }
+
+    $activeVerStr = [string]$activePkg.Version
+    $activeVerObj = ConvertTo-NormalizedClaudeVersion $activeVerStr
+    Write-Host "  当前已安装版本: $activeVerStr" -ForegroundColor DarkGray
+
+    $pending = Get-ClaudePendingMsixUpdate
+    $pendingVerObj = if ($pending.HasPendingUpdate) { ConvertTo-NormalizedClaudeVersion $pending.PendingVersion } else { $null }
+    if ($pending.HasPendingUpdate) {
+        Write-Host "  检测到本机已有挂起待切换版本: $($pending.PendingVersion)" -ForegroundColor Yellow
+    }
+
+    $official = $null
+    $officialErr = ""
+    try {
+        Write-Host "  正在查询 Claude 官方最新正式版本（匿名只读查询，不读取 API 密钥）..." -ForegroundColor DarkGray
+        $official = Get-ClaudeOfficialUpdateInfo -CurrentVersion $activeVerStr
+        if ($official.LatestVersion) {
+            Write-Host "  官方最新正式版本: $($official.LatestVersion)" -ForegroundColor DarkGray
+        }
+    }
+    catch {
+        $officialErr = [string]$_.Exception.Message
+        Write-Host "  [提示] 查询官方更新接口未成功: $officialErr" -ForegroundColor DarkYellow
+    }
+
+    $latestVerObj = if ($official -and $official.LatestVersion) { ConvertTo-NormalizedClaudeVersion $official.LatestVersion } else { $null }
+
+    # 分支 A：本机已有挂起新版，且版本 >= 官方最新版（或离线查不到官方时直接先完成本地挂起切换）
+    if ($pending.HasPendingUpdate -and $pendingVerObj -and ($null -eq $latestVerObj -or $pendingVerObj -ge $latestVerObj)) {
+        Write-Host "  [升级] 本机已就绪挂起官方新版（$($pending.PendingVersion)），无需重复下载，正在安全停服并切换..." -ForegroundColor Green
+        [void](Resolve-ClaudePendingMsixUpdate)
+        $afterPending = Get-ClaudeAppxPackages | Select-Object -First 1
+        if ($afterPending) {
+            Write-Host "  [升级] 已切换至官方版本 $($afterPending.Version)，接下来自动重新安装中文补丁并加固防偷更保护。" -ForegroundColor Green
+        }
+        return [ordered]@{ Action = "resolved_pending"; TargetVersion = if ($afterPending) { [string]$afterPending.Version } else { $pending.PendingVersion } }
+    }
+
+    if ($null -eq $official) {
+        throw "无法连接 Claude 官方更新服务，且本机无已就绪的挂起新版：$officialErr"
+    }
+
+    # 分支 B：当前已是官方最新版
+    if (-not $official.HasUpdate -or ($activeVerObj -and $latestVerObj -and $latestVerObj -le $activeVerObj)) {
+        Write-Host "  [升级] 当前版本 $activeVerStr 已是官方最新版本，将直接校对中文补丁并确保开启防半夜偷更保护。" -ForegroundColor Green
+        return [ordered]@{ Action = "already_latest"; TargetVersion = $activeVerStr }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($official.DownloadUrl)) {
+        throw "官方更新接口未返回有效的 MSIX 下载地址（目标版本: $($official.LatestVersion)）。"
+    }
+
+    # 门禁：升级 MSIX 与停用 CoworkVMService 必须具备管理员权限，避免下载完 330MB 才撞 0x80073D02
+    $svcState = Get-CoworkVMServiceStatus
+    if (($svcState.Running -or $svcState.Found) -and -not (Test-IsAdministrator)) {
+        throw "安全升级官方版（$activeVerStr -> $($official.LatestVersion)）需要先以管理员权限停止后台系统服务 CoworkVMService（防止 0x80073D02）。请使用管理员权限重试。"
+    }
+
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ClaudeZh-OfficialUpgrade-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    $msixPath = Join-Path $stageDir ("Claude-" + $official.LatestVersion + ".msix")
+    $allowLoopback = -not [string]::IsNullOrWhiteSpace($env:CLAUDE_ZH_OFFICIAL_UPDATE_API_URL)
+    $skipSig = ($env:CLAUDE_ZH_TEST_SKIP_MSIX_SIG -eq "1")
+
+    try {
+        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+        Write-Host ""
+        Write-Host "  [升级 1/3] 正在从官方源下载 Claude $($official.LatestVersion) 安装包..." -ForegroundColor Cyan
+        [void](Invoke-ClaudeSafeHttpRequest -Url $official.DownloadUrl -Kind "download" -DestinationPath $msixPath -ExpectedSize $official.Size -TimeoutMs 60000 -AllowLoopbackForTest:$allowLoopback)
+
+        Write-Host "  [升级 2/3] 正在校验安装包完整性与 Anthropic 官方数字签名..." -ForegroundColor Cyan
+        [void](Assert-ClaudeMsixPackageAuthentic -MsixPath $msixPath -ExpectedSha256 $official.Sha256 -ExpectedSize $official.Size -SkipAuthenticodeForTest:$skipSig)
+
+        Write-Host "  [升级 3/3] 正在安全停服并安装官方新版（无占用直接切齐，绝不触发旧包清零挂起）..." -ForegroundColor Cyan
+        Stop-ClaudeProcesses
+        $svcAfterStop = Get-CoworkVMServiceStatus
+        if ($svcAfterStop.Running -and -not (Test-IsAdministrator)) {
+            throw "当前无管理员权限停止 CoworkVMService（0x80073D02），无法完成官方版安全升级。请使用管理员权限重试。"
+        }
+
+        $maxAttempts = 2
+        $installed = $false
+        $lastInstallErr = $null
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                Add-AppxPackage -Path $msixPath -ForceApplicationShutdown -ErrorAction Stop
+                $installed = $true
+                break
+            }
+            catch {
+                $lastInstallErr = $_
+                $msg = [string]$_.Exception.Message
+                $inUse = ($msg -match '0x80073D02|正在使用中|resources it modifies are currently in use')
+                if ($inUse -and $attempt -lt $maxAttempts) {
+                    Write-Host "  [升级] 遇到包占用（0x80073D02），正在再次强停 CoworkVMService 与辅助进程后重试..." -ForegroundColor DarkYellow
+                    Stop-ClaudeProcesses
+                    Start-Sleep -Milliseconds 1500
+                    continue
+                }
+                break
+            }
+        }
+
+        if (-not $installed) {
+            $errText = if ($lastInstallErr) { [string]$lastInstallErr.Exception.Message } else { "未知安装失败" }
+            throw "官方 MSIX 新包安装失败（$activeVerStr -> $($official.LatestVersion)）: $errText"
+        }
+
+        Start-Sleep -Seconds 1
+        $afterPkg = Get-ClaudeAppxPackages | Select-Object -First 1
+        $afterVerStr = if ($afterPkg) { [string]$afterPkg.Version } else { "" }
+        $afterVerObj = ConvertTo-NormalizedClaudeVersion $afterVerStr
+        if ($afterVerObj -and $latestVerObj -and $afterVerObj -lt $latestVerObj) {
+            # 若仍残留延迟注册，立刻再补一次自愈切齐
+            [void](Resolve-ClaudePendingMsixUpdate)
+            $afterPkg = Get-ClaudeAppxPackages | Select-Object -First 1
+            $afterVerStr = if ($afterPkg) { [string]$afterPkg.Version } else { $afterVerStr }
+        }
+
+        Write-Host "  [升级] Claude Desktop 已安全升级至官方版 $afterVerStr！即将自动重新安装中文补丁并保持防偷更保护..." -ForegroundColor Green
+        return [ordered]@{ Action = "upgraded"; FromVersion = $activeVerStr; TargetVersion = $afterVerStr }
+    }
+    finally {
+        if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Get-ClaudeResourcesPath {
@@ -10546,6 +11046,11 @@ try {
     switch ($Action) {
         "install" {
             [void](Resolve-ClaudePendingMsixUpdate)
+            Invoke-PreInstallCleanup
+            Install-WindowsLanguagePack
+        }
+        "upgrade-claude" {
+            [void](Invoke-ClaudeSafeUpgrade)
             Invoke-PreInstallCleanup
             Install-WindowsLanguagePack
         }
