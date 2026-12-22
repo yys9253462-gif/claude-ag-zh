@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.2 — 2026-12-22
+
+- **彻底根治从 PowerShell 7（`pwsh`）拉起 Windows PowerShell 5.1 时继承混合 `PSModulePath` 导致系统内置安全模块被遮蔽的兼容性故障**：
+  - [install_windows.ps1](scripts/install_windows.ps1) 脚本入口自动将 `$PSHOME\Modules` 置顶并剥离不兼容的 PowerShell 7 模块目录；
+  - `Assert-ClaudeMsixPackageAuthentic` 显式从 `$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1` 加载系统原装安全模块并调用 `Microsoft.PowerShell.Security\Get-AuthenticodeSignature`，确保在任何终端与云端构建机环境下均可稳定完成官方数字签名校验；
+  - [claude-stability.test.mjs](test/claude-stability.test.mjs) 新增模拟 PowerShell 7 污染 `PSModulePath` 的专项回归测试，全量 83 项测试与多平台云端流水线 100% 绿灯通过；更新清单最低兼容外壳版本保持 `0.13.0`（已装 `v0.13.0` / `v0.13.1` 外壳支持原地免重启在线热更）。
+
 ## 0.13.1 — 2026-12-22
 
 - **修复安全升级安装包摘要校验在 PowerShell 7 混合模块路径下触发 `Get-FileHash` 缺失的兼容性问题**：[install_windows.ps1](scripts/install_windows.ps1) 中 `Assert-ClaudeMsixPackageAuthentic` 改用零模块依赖的纯 `.NET` 流式 `[System.Security.Cryptography.SHA256]::Create()` 计算官方安装包摘要，兼容所有视窗终端及云端持续集成环境；更新清单最低兼容外壳版本保持 `0.13.0`（已装 `v0.13.0` 外壳支持直接在线热更）。

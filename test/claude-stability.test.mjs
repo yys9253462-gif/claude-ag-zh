@@ -17,6 +17,7 @@ const INSTALLER_PATH = join(REPO_ROOT, "scripts", "install_windows.ps1");
 function runExtractedPs(functionNames, bodyScript, envOverrides = {}) {
   const harness = `
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $scriptPath = '${INSTALLER_PATH.replaceAll("'", "''")}'
 $raw = Get-Content -LiteralPath $scriptPath -Raw -Encoding UTF8
 $tokens = $null; $errors = $null
@@ -41,6 +42,7 @@ ${bodyScript}
 function runExtractedPsAsync(functionNames, bodyScript, envOverrides = {}) {
   const harness = `
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $scriptPath = '${INSTALLER_PATH.replaceAll("'", "''")}'
 $raw = Get-Content -LiteralPath $scriptPath -Raw -Encoding UTF8
 $tokens = $null; $errors = $null
@@ -600,10 +602,12 @@ if (-not $blockedSha) { throw "Should reject sha256 mismatch" }
 [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 '${zipSha}' -ExpectedSize ${zipPayload.length} -SkipAuthenticodeForTest)
 
 $blockedUnsigned = $false
+$unsignedErr = ''
 try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 '${zipSha}' -ExpectedSize ${zipPayload.length}) } catch {
-  if ($_.Exception.Message -match '数字签名') { $blockedUnsigned = $true }
+  $unsignedErr = [string]$_.Exception.Message
+  if ($unsignedErr -match '数字签名') { $blockedUnsigned = $true }
 }
-if (-not $blockedUnsigned) { throw "Should reject unsigned MSIX via Get-AuthenticodeSignature" }
+if (-not $blockedUnsigned) { throw "Should reject unsigned MSIX via Get-AuthenticodeSignature, actual error: $unsignedErr" }
 
 Write-Output 'OFFICIAL_SECURITY_GATES_OK'
 `;
@@ -613,6 +617,38 @@ Write-Output 'OFFICIAL_SECURITY_GATES_OK'
     );
     assert.equal(res.status, 0, `官方升级安全门禁测试失败:\n${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /OFFICIAL_SECURITY_GATES_OK/);
+
+    // 4. 模拟从 PowerShell 7（pwsh）拉起 Windows PowerShell 5.1 时的混合 PSModulePath 污染场景：
+    // 将仅兼容 PS7 的伪安全/工具模块置顶并剔除系统默认路径，Assert-ClaudeMsixPackageAuthentic 仍必须稳定完成哈希与签名拦截。
+    const fakePs7Modules = join(workDir, "ps7-modules");
+    await mkdir(join(fakePs7Modules, "Microsoft.PowerShell.Security"), { recursive: true });
+    await mkdir(join(fakePs7Modules, "Microsoft.PowerShell.Utility"), { recursive: true });
+    await writeFile(
+      join(fakePs7Modules, "Microsoft.PowerShell.Security", "Microsoft.PowerShell.Security.psd1"),
+      "@{ ModuleVersion='7.0.0.0'; PowerShellVersion='7.4'; RootModule='Microsoft.PowerShell.Security.dll'; CmdletsToExport=@('Get-AuthenticodeSignature') }\n",
+      "utf8"
+    );
+    await writeFile(
+      join(fakePs7Modules, "Microsoft.PowerShell.Utility", "Microsoft.PowerShell.Utility.psd1"),
+      "@{ ModuleVersion='7.0.0.0'; PowerShellVersion='7.4'; RootModule='Microsoft.PowerShell.Utility.dll'; CmdletsToExport=@('Get-FileHash') }\n",
+      "utf8"
+    );
+    const pollutedRes = runExtractedPs(
+      ["Assert-ClaudeMsixPackageAuthentic"],
+      `
+$blockedPolluted = $false
+$pollutedErr = ''
+try { [void](Assert-ClaudeMsixPackageAuthentic -MsixPath '${fakeZipUnsigned.replaceAll("'", "''")}' -ExpectedSha256 '${zipSha}' -ExpectedSize ${zipPayload.length}) } catch {
+  $pollutedErr = [string]$_.Exception.Message
+  if ($pollutedErr -match '数字签名') { $blockedPolluted = $true }
+}
+if (-not $blockedPolluted) { throw "Should survive polluted PS7 PSModulePath and reject unsigned MSIX with 数字签名, actual: $pollutedErr" }
+Write-Output 'PS7_POLLUTED_MODULE_PATH_OK'
+`,
+      { PSModulePath: fakePs7Modules }
+    );
+    assert.equal(pollutedRes.status, 0, `PS7 混合模块路径污染回归测试失败:\n${pollutedRes.stdout}\n${pollutedRes.stderr}`);
+    assert.match(pollutedRes.stdout, /PS7_POLLUTED_MODULE_PATH_OK/);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -874,6 +910,8 @@ test("网页端 /api/claude/check-update 与 upgrade-claude 端到端闭环，�
     const authBody = script.slice(authStart, authEnd);
     assert.ok(!authBody.includes("Get-FileHash"), "Assert-ClaudeMsixPackageAuthentic 不得依赖在 PS7 混合模块路径下易缺失的 Get-FileHash，必须使用纯 .NET SHA256");
     assert.match(authBody, /\[System\.Security\.Cryptography\.SHA256\]::Create\(\)/, "必须使用零模块依赖的纯 .NET 流式 SHA256");
+    assert.match(authBody, /Modules\\Microsoft\.PowerShell\.Security\\Microsoft\.PowerShell\.Security\.psd1/, "必须按 $PSHOME 显式导入安全模块以防 PS7 混合模块路径遮蔽");
+    assert.match(script.slice(0, 2000), /PSVersionTable\.PSVersion\.Major -le 5[\s\S]*?PSModulePath/, "脚本入口必须先净化 PS5.1 模块路径以防被 PS7 遮蔽");
 
     const officialCs = (await readFile(join(REPO_ROOT, "standalone", "ClaudeOfficialUpdater.cs"), "utf8")).replaceAll("\r\n", "\n");
     const programCs = (await readFile(join(REPO_ROOT, "standalone", "Program.cs"), "utf8")).replaceAll("\r\n", "\n");

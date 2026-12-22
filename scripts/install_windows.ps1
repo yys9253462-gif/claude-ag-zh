@@ -41,6 +41,20 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# 防止从 PowerShell 7（pwsh）拉起 Windows PowerShell 5.1 时继承 PS7 模块路径，
+# 导致 Microsoft.PowerShell.Security / Appx 等系统内置模块被不兼容清单遮蔽。
+if ($PSVersionTable.PSVersion.Major -le 5) {
+    $ps51Modules = Join-Path $PSHOME "Modules"
+    if (Test-Path -LiteralPath $ps51Modules -PathType Container) {
+        $cleanModulePaths = @(
+            $env:PSModulePath -split ";" | Where-Object {
+                $_ -and ($_ -notmatch '(?i)\\PowerShell\\7(\\|$)') -and ($_.TrimEnd('\') -ne $ps51Modules.TrimEnd('\'))
+            }
+        )
+        $env:PSModulePath = (@($ps51Modules) + $cleanModulePaths) -join ";"
+    }
+}
+
 # 统一单次编译 C# 高性能引擎（兼容 Windows PowerShell 5.1 / .NET Framework 4.x / C# 5.0）：
 # 汇总控制台模式、BMH 可执行文件完整性扫描、轻量零依赖 JSON 读写器、词库高速合并、
 # Aho-Corasick 顺序零漂移硬编码替换、零落盘流式差量 ASAR 修补与快速 ASAR 打包。
@@ -5444,7 +5458,13 @@ function Assert-ClaudeMsixPackageAuthentic {
 
     # 校验 Windows Authenticode 数字签名：必须有效且签名主体归属 Anthropic, PBC
     if (-not $SkipAuthenticodeForTest.IsPresent) {
-        $sig = Get-AuthenticodeSignature -LiteralPath $MsixPath
+        if (-not (Get-Module -Name "Microsoft.PowerShell.Security" -ErrorAction SilentlyContinue)) {
+            $secManifest = Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
+            if (Test-Path -LiteralPath $secManifest -PathType Leaf) {
+                Import-Module -Name $secManifest -Global -ErrorAction Stop
+            }
+        }
+        $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $MsixPath
         if ($null -eq $sig -or $sig.Status -ne "Valid") {
             $stText = if ($sig) { "$($sig.Status) ($($sig.StatusMessage))" } else { "无签名信息" }
             throw "官方安装包数字签名校验未通过（状态: $stText），已拒绝安装。"
