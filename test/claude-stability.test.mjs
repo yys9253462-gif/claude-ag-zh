@@ -869,6 +869,11 @@ test("网页端 /api/claude/check-update 与 upgrade-claude 端到端闭环，�
       /"upgrade-claude"\s*\{\s*\[void\]\(Invoke-ClaudeSafeUpgrade\)\s*Invoke-PreInstallCleanup\s*Install-WindowsLanguagePack\s*\}/,
       "upgrade-claude 分支必须按序执行：安全升级官方版 -> 安装前清理 -> 重新安装中文补丁并保持防偷更"
     );
+    const authStart = script.indexOf("function Assert-ClaudeMsixPackageAuthentic");
+    const authEnd = script.indexOf("function Invoke-ClaudeSafeUpgrade", authStart);
+    const authBody = script.slice(authStart, authEnd);
+    assert.ok(!authBody.includes("Get-FileHash"), "Assert-ClaudeMsixPackageAuthentic 不得依赖在 PS7 混合模块路径下易缺失的 Get-FileHash，必须使用纯 .NET SHA256");
+    assert.match(authBody, /\[System\.Security\.Cryptography\.SHA256\]::Create\(\)/, "必须使用零模块依赖的纯 .NET 流式 SHA256");
 
     const officialCs = (await readFile(join(REPO_ROOT, "standalone", "ClaudeOfficialUpdater.cs"), "utf8")).replaceAll("\r\n", "\n");
     const programCs = (await readFile(join(REPO_ROOT, "standalone", "Program.cs"), "utf8")).replaceAll("\r\n", "\n");

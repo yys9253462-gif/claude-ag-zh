@@ -5420,13 +5420,22 @@ function Assert-ClaudeMsixPackageAuthentic {
         $fs.Dispose()
     }
 
-    # 校验官方提供的 64 位 SHA-256 摘要
+    # 校验官方提供的 64 位 SHA-256 摘要（使用零模块依赖的纯 .NET 流式哈希，避免混合模块路径下外部哈希命令缺失）
     if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
         $expectClean = $ExpectedSha256.Trim().ToLowerInvariant()
         if ($expectClean -notmatch '^[0-9a-f]{64}$') {
             throw "官方校验和格式异常: $ExpectedSha256"
         }
-        $actualSha = (Get-FileHash -LiteralPath $MsixPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $shaAlg = [System.Security.Cryptography.SHA256]::Create()
+        $hashStream = [System.IO.File]::OpenRead($MsixPath)
+        try {
+            $hashBytes = $shaAlg.ComputeHash($hashStream)
+        }
+        finally {
+            $hashStream.Dispose()
+            $shaAlg.Dispose()
+        }
+        $actualSha = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
         if ($actualSha -ne $expectClean) {
             throw "官方安装包 SHA-256 完整性校验失败（预期 $expectClean，实测 $actualSha），可能被篡改或下载残缺，已拒绝安装。"
         }
