@@ -1597,3 +1597,237 @@ print("MAC_WINCTRL_OK")
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test("Antigravity v2.43.1 全站静动态词库、ICU 复数展开、memory 内置技能与蜂群导出新模板全面回归", async () => {
+  const domCode = await read("resources/antigravity/dom-translator.js");
+  assert.match(domCode, /const CURRENT_PATCH_VERSION = 440;/, "v2.43.1 补丁版本号必须递增至 440");
+  const idx = domCode.lastIndexOf("})();");
+  assert.ok(idx > 0);
+  const noop = () => {};
+  const fakeEl = () => ({
+    nodeType: 1, tagName: "DIV", childNodes: [], children: [],
+    getAttribute: () => null, setAttribute: noop, hasAttribute: () => false,
+    closest: () => null, querySelector: () => null, querySelectorAll: () => [],
+    addEventListener: noop, removeEventListener: noop,
+    classList: { contains: () => false },
+  });
+  const ctx = vm.createContext({
+    console,
+    setTimeout: noop, clearTimeout: noop, setInterval: noop, clearInterval: noop,
+    requestAnimationFrame: noop, queueMicrotask: noop,
+    window: { addEventListener: noop, removeEventListener: noop, location: { href: "https://antigravity.local/", pathname: "/" } },
+    document: {
+      readyState: "loading", addEventListener: noop, removeEventListener: noop,
+      documentElement: fakeEl(), body: fakeEl(), createElement: fakeEl,
+      querySelector: () => null, querySelectorAll: () => [],
+      createTreeWalker: () => ({ nextNode: () => null }),
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    Element: class {}, HTMLElement: class {},
+    CSS: { escape: (s) => s },
+    Map, Set, RegExp, Object, Array, String, Number, Boolean, Math, Date, JSON, Promise, WeakSet, WeakMap,
+  });
+  ctx.window.document = ctx.document;
+  ctx.globalThis = ctx;
+  vm.runInContext(
+    `${domCode.slice(0, idx)}\nglobalThis.__AG_V2431__ = { translateString, exactMap, compiledPatterns };\n})();`,
+    ctx
+  );
+
+  const { translateString, exactMap, compiledPatterns } = ctx.__AG_V2431__;
+  assert.ok(exactMap.size >= 7900, `v2.43.1 主界面精确词典应 >= 7900 条，当前 ${exactMap.size}`);
+  assert.ok(compiledPatterns.length >= 1540, `v2.43.1 主界面动态正则应 >= 1540 条，当前 ${compiledPatterns.length}`);
+  const hasCJK = (s) => /[\u4e00-\u9fff]/.test(s);
+
+  // 1. v2.43.1 代表性新增静态词条与修正词条（严禁出现「您」与「AI 点数」）
+  const staticSamples = [
+    "This host cannot create a workspace there.",
+    "Checking Remote Control…",
+    "You are subscribed to the best Google Workspace plan.",
+    "New Conversation in Separate Cloud Environment",
+    "Not in Workspace",
+    "Change permissions on the remote computer",
+    "Enjoy the reset!",
+    "Happy holidays.",
+    "Hide holiday hat",
+    "Notebook",
+    "Marketplaces",
+    "Auto-updated",
+    "Unpairing…",
+  ];
+  for (const s of staticSamples) {
+    const tr = translateString(s);
+    assert.ok(tr !== s && hasCJK(tr), `v2.43.1 静态词条未命中翻译: ${s} -> ${tr}`);
+    assert.ok(!tr.includes("您"), `v2.43.1 新增译文禁止含「您」: ${s} -> ${tr}`);
+    assert.ok(!/AI\s*点数/.test(tr), `v2.43.1 新增译文禁止用「AI 点数」: ${s} -> ${tr}`);
+  }
+  assert.equal(translateString("Notebook"), "笔记本");
+
+  // 2. v2.43.1 新增动态占位符模板（含精准数值/时间/配额窗/多变量与术语统一）
+  const dynamicChecks = [
+    {
+      src: "Chrome can't be controlled by Computer Use. Browser Use is disabled by your organization's administrator.",
+      mustContain: ["Chrome", "计算机操作"],
+      forbid: ["您"],
+    },
+    {
+      src: "You have hit your weekly limit, it refreshes in 2d 5h. If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier.",
+      mustContain: ["2d 5h", "AI 积分"],
+      forbid: ["您", "AI 点数"],
+    },
+    { src: "Plugins (12)", mustContain: ["12"] },
+    { src: "Subagents (3)", mustContain: ["3"] },
+    { src: "Thinking (18s)…", mustContain: ["18"] },
+    { src: "01:23 of 05:00", mustContain: ["01:23", "05:00"] },
+    { src: "3 of 50+", mustContain: ["3", "50+"] },
+    { src: "Gemini 5h", mustContain: ["5h", "配额"] },
+    { src: "run_command or view_file", mustContain: ["run_command", "view_file", "或"] },
+    { src: "at 3:45 PM", mustContain: ["于 下午 3:45"] },
+    { src: "at 09:30 AM", mustContain: ["于 上午 09:30"] },
+    { src: "at 15:45", mustContain: ["于 15:45"] },
+    { src: "Make default: work@example.com", mustContain: ["设为默认", "work@example.com"] },
+    { src: "Up 2h 15m", mustContain: ["已运行", "2 小时 15 分钟"] },
+    { src: "Tot: 1.2K/450 $0.05", mustContain: ["总计", "1.2K/450", "$0.05"] },
+    { src: "Expires in 3 hours", mustContain: ["3 hours", "过期"] },
+  ];
+  for (const { src, mustContain, forbid = [] } of dynamicChecks) {
+    const tr = translateString(src);
+    assert.ok(tr !== src && hasCJK(tr), `v2.43.1 动态模板未命中翻译: ${src} -> ${tr}`);
+    for (const tok of mustContain) {
+      assert.ok(tr.includes(tok), `动态模板译文缺少预期片段 ${tok}: ${src} -> ${tr}`);
+    }
+    for (const bad of forbid) {
+      assert.ok(!tr.includes(bad), `动态模板译文出现禁用词 ${bad}: ${src} -> ${tr}`);
+    }
+  }
+
+  // 3. ICU 复数展开双形态回归（单数与复数均须准确译出）
+  const icuPairs = [
+    ["1 running", "4 running"],
+    ["1 cookie", "8 cookies"],
+    ["1 Attached", "3 Attached"],
+    ["1 app", "6 apps"],
+  ];
+  for (const [singular, plural] of icuPairs) {
+    const trS = translateString(singular);
+    const trP = translateString(plural);
+    assert.ok(trS !== singular && hasCJK(trS), `ICU 单数形态未命中: ${singular} -> ${trS}`);
+    assert.ok(trP !== plural && hasCJK(trP), `ICU 复数形态未命中: ${plural} -> ${trP}`);
+  }
+
+  // 4. v2.43.1 新增 memory 内置技能描述回归
+  const memorySkill = "Review, understand, update, or delete what the agent remembers across chats.";
+  const memoryTr = translateString(memorySkill);
+  assert.ok(memoryTr !== memorySkill && hasCJK(memoryTr), `memory 内置技能描述未命中: ${memoryTr}`);
+
+  // 5. 高危防误翻护栏：模型名、普通英文短语与受保护专名绝不得被新正则误伤
+  for (const safeText of [
+    "MCP",
+    "OAuth",
+    "Hooks",
+    "Subagent",
+    "Gemini 2.5 Pro",
+    "king of hearts",
+    "red or blue",
+    "at the top of the file",
+  ]) {
+    assert.equal(translateString(safeText), safeText, `护栏文本不得被新正则误翻: ${safeText}`);
+  }
+
+  // 6. 蜂群边车 v2.43.1 新增导出文件名模板回归
+  const swarmCode = await read("resources/antigravity/swarm-translator.js");
+  assert.match(swarmCode, /const SWARM_ZH_VERSION = 130;/, "蜂群翻译器版本号必须递增至 130");
+  const sIdx = swarmCode.lastIndexOf("})();");
+  const sCtx = vm.createContext({
+    console,
+    setTimeout: noop, clearTimeout: noop, queueMicrotask: noop,
+    window: { addEventListener: noop },
+    document: { readyState: "loading", addEventListener: noop, documentElement: { lang: "en" }, body: null },
+    MutationObserver: class { observe() {} disconnect() {} },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    Map, Set, RegExp, Object, Array, String, Number, Boolean, Math, Date, JSON, WeakSet, WeakMap,
+  });
+  sCtx.globalThis = sCtx;
+  vm.runInContext(`${swarmCode.slice(0, sIdx)}\nglobalThis.__SW2431__ = { translateText };\n})();`, sCtx);
+  assert.equal(sCtx.__SW2431__.translateText("Exporting 50%"), "正在导出 50%");
+  assert.equal(sCtx.__SW2431__.translateText("Exporting swarm-graph.gif…"), "正在导出 swarm-graph.gif…");
+});
+
+test("Antigravity v2.43.1 Windows 超长路径（>280 字符深层文件）ASAR 解包、幂等重装与无损卸载回归", { skip: process.platform !== "win32" }, async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "ag-v2431-longpath-"));
+  try {
+    // 构造较深目录 + 复刻 v2.43.1 chrome-devtools-mcp 146 字符深层文件，使目标落盘路径超过 Windows 260 字符 MAX_PATH
+    const appDir = join(tempRoot, "very_long_user_workspace_prefix_for_max_path_regression_0123456789", "antigravity");
+    const resDir = join(appDir, "resources");
+    await mkdir(resDir, { recursive: true });
+
+    const deepRelParts = [
+      "node_modules", "chrome-devtools-mcp", "build", "src", "third_party", "issue-descriptions",
+      "emailVerificationRequestEmailVerificationWellKnownInvalidContentType.md",
+    ];
+    const preloadBuf = Buffer.from("console.log('preload-lp');\n", "utf8");
+    const menuBuf = Buffer.from("console.log('menu-lp');\n", "utf8");
+    const deepBuf = Buffer.from("# long path regression payload\n", "utf8");
+
+    const filesTree = {
+      dist: {
+        files: {
+          "preload.js": { size: preloadBuf.length, offset: "0" },
+          "menu.js": { size: menuBuf.length, offset: String(preloadBuf.length) },
+        },
+      },
+    };
+    let cur = filesTree;
+    for (let i = 0; i < deepRelParts.length - 1; i++) {
+      const seg = deepRelParts[i];
+      cur[seg] = { files: {} };
+      cur = cur[seg].files;
+    }
+    cur[deepRelParts[deepRelParts.length - 1]] = {
+      size: deepBuf.length,
+      offset: String(preloadBuf.length + menuBuf.length),
+    };
+
+    const headerJsonBuf = Buffer.from(JSON.stringify({ files: filesTree }), "utf8");
+    const alignedHeaderLen = Math.ceil(headerJsonBuf.length / 4) * 4;
+    const headerPadded = Buffer.alloc(alignedHeaderLen, 0);
+    headerJsonBuf.copy(headerPadded);
+    const headerBuf = Buffer.alloc(16);
+    headerBuf.writeUInt32LE(4, 0);
+    headerBuf.writeUInt32LE(8 + alignedHeaderLen, 4);
+    headerBuf.writeUInt32LE(4 + alignedHeaderLen, 8);
+    headerBuf.writeUInt32LE(headerJsonBuf.length, 12);
+    const asarBuf = Buffer.concat([headerBuf, headerPadded, preloadBuf, menuBuf, deepBuf]);
+    const asarPath = join(resDir, "app.asar");
+    await writeFile(asarPath, asarBuf);
+
+    const expectedDeepPath = join(resDir, "app", ...deepRelParts);
+    assert.ok(expectedDeepPath.length > 280, `测试夹具深层路径长度须 > 280，当前 ${expectedDeepPath.length}`);
+
+    const runPs = (action) => spawnSync("powershell.exe", [
+      "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", agScriptPath(),
+      action, "zh-CN", "-AppDirOverride", appDir, "-SkipLaunch", "-SkipProcessStop",
+    ], { encoding: "utf8" });
+
+    // 1. 首次安装（含 >280 字符深层文件解包）
+    const r1 = runPs("install");
+    assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+    const deepContent = await readFile(`\\\\?\\${expectedDeepPath}`, "utf8");
+    assert.equal(deepContent, "# long path regression payload\n");
+
+    // 2. 二次幂等安装
+    const r2 = runPs("install");
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+
+    // 3. 无损卸载（必须能递归删净 >280 字符深层目录并恢复原 app.asar）
+    const r3 = runPs("uninstall");
+    assert.equal(r3.status, 0, r3.stdout + r3.stderr);
+    await assert.rejects(() => stat(join(resDir, "app")), "卸载后解包 app 目录应彻底清除");
+    const restoredBuf = await readFile(asarPath);
+    assert.equal(Buffer.compare(restoredBuf, asarBuf), 0, "无损还原后 app.asar 应逐字节一致");
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

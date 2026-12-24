@@ -278,6 +278,35 @@ function Stop-AntigravityProcesses {
     throw "无法完全关闭 Antigravity.exe，请手动完全退出后重试。"
 }
 
+function ConvertTo-LongPath {
+    param([string]$Path)
+    if (-not $Path) { return $Path }
+    $normalized = $Path.Replace('/', '\')
+    if ($normalized.StartsWith('\\?\')) { return $normalized }
+    if ($normalized.StartsWith('\\')) { return '\\?\UNC\' + $normalized.Substring(2) }
+    return '\\?\' + $normalized
+}
+
+function Remove-DirectorySafe {
+    param([string]$DirPath)
+    if (-not $DirPath) { return }
+    $lp = ConvertTo-LongPath $DirPath
+    if (-not [System.IO.Directory]::Exists($lp)) { return }
+    try {
+        [System.IO.Directory]::Delete($lp, $true)
+        return
+    } catch {}
+    # 清除潜在只读属性后重试，兜底超长路径目录删除
+    try {
+        foreach ($f in [System.IO.Directory]::EnumerateFiles($lp, '*', [System.IO.SearchOption]::AllDirectories)) {
+            try { [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Normal) } catch {}
+        }
+        [System.IO.Directory]::Delete($lp, $true)
+        return
+    } catch {}
+    Remove-Item -LiteralPath $DirPath -Recurse -Force
+}
+
 function Expand-AsarNode {
     param(
         [System.IO.Stream]$Stream,
@@ -288,21 +317,25 @@ function Expand-AsarNode {
         [string]$RelativePrefix,
         [byte[]]$Buffer
     )
-    $currentDir = if ($RelativePrefix) { Join-Path $DestRoot $RelativePrefix } else { $DestRoot }
-    if (-not (Test-Path -LiteralPath $currentDir)) {
-        $null = New-Item -ItemType Directory -Path $currentDir -Force
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $currentDir = if ($RelativePrefix) { $DestRoot + $sep + $RelativePrefix } else { $DestRoot }
+    $currentDirLong = ConvertTo-LongPath $currentDir
+    if (-not [System.IO.Directory]::Exists($currentDirLong)) {
+        $null = [System.IO.Directory]::CreateDirectory($currentDirLong)
     }
-    $rootPrefix = $DestRoot + [System.IO.Path]::DirectorySeparatorChar
+    $rootPrefix = $DestRoot + $sep
     foreach ($prop in $Node.PSObject.Properties) {
         $name = [string]$prop.Name
         if (-not $name -or $name -in @(".", "..") -or $name.IndexOfAny([char[]]@('/', '\')) -ge 0) {
             throw "ASAR 包含不安全条目名称: $name"
         }
-        $relative = if ($RelativePrefix) { Join-Path $RelativePrefix $name } else { $name }
-        $targetPath = [System.IO.Path]::GetFullPath((Join-Path $DestRoot $relative))
+        $relative = if ($RelativePrefix) { $RelativePrefix + $sep + $name } else { $name }
+        # 每个路径段已严格拦截 . / .. / 分隔符，直接拼接既杜绝越界又绕开 .NET 4.x GetFullPath 的 260 字符上限
+        $targetPath = $DestRoot + $sep + $relative
         if (-not $targetPath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "ASAR 条目路径越界: $relative"
         }
+        $targetLong = ConvertTo-LongPath $targetPath
 
         $info = $prop.Value
         if ($null -ne $info.PSObject.Properties["files"]) {
@@ -313,27 +346,28 @@ function Expand-AsarNode {
             throw "ASAR 包含不支持的符号链接条目: $relative"
         }
 
-        $parent = Split-Path -Parent $targetPath
-        if (-not (Test-Path -LiteralPath $parent)) {
-            $null = New-Item -ItemType Directory -Path $parent -Force
+        $parentLong = ConvertTo-LongPath $currentDir
+        if (-not [System.IO.Directory]::Exists($parentLong)) {
+            $null = [System.IO.Directory]::CreateDirectory($parentLong)
         }
 
         if ($null -ne $info.PSObject.Properties["unpacked"] -and [bool]$info.unpacked) {
             $unpackedRoot = [System.IO.Path]::GetFullPath(($ArchivePath + ".unpacked")).TrimEnd('\', '/')
-            if (-not (Test-Path -LiteralPath $unpackedRoot -PathType Container)) {
+            if (-not [System.IO.Directory]::Exists((ConvertTo-LongPath $unpackedRoot))) {
                 $fallbackUnpacked = Join-Path (Split-Path -Parent $ArchivePath) "app.asar.unpacked"
-                if (Test-Path -LiteralPath $fallbackUnpacked -PathType Container) {
+                if ([System.IO.Directory]::Exists((ConvertTo-LongPath $fallbackUnpacked))) {
                     $unpackedRoot = [System.IO.Path]::GetFullPath($fallbackUnpacked).TrimEnd('\', '/')
                 }
             }
-            $unpackedSource = [System.IO.Path]::GetFullPath((Join-Path $unpackedRoot $relative))
-            if (-not $unpackedSource.StartsWith($unpackedRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $unpackedSource = $unpackedRoot + $sep + $relative
+            if (-not $unpackedSource.StartsWith($unpackedRoot + $sep, [System.StringComparison]::OrdinalIgnoreCase)) {
                 throw "ASAR unpacked 路径越界: $relative"
             }
-            if (-not (Test-Path -LiteralPath $unpackedSource -PathType Leaf)) {
+            $unpackedSourceLong = ConvertTo-LongPath $unpackedSource
+            if (-not [System.IO.File]::Exists($unpackedSourceLong)) {
                 throw "缺少 ASAR unpacked 外部文件: $unpackedSource"
             }
-            Copy-Item -LiteralPath $unpackedSource -Destination $targetPath -Force
+            [System.IO.File]::Copy($unpackedSourceLong, $targetLong, $true)
             continue
         }
 
@@ -344,7 +378,7 @@ function Expand-AsarNode {
                 throw "ASAR 条目数据边界无效: $relative (offset=$offset, size=$size, stream=$($Stream.Length))"
             }
             $Stream.Position = $BaseOffset + $offset
-            $outStream = [System.IO.File]::Open($targetPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $outStream = [System.IO.File]::Open($targetLong, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
             try {
                 $remaining = $size
                 while ($remaining -gt 0) {
@@ -578,7 +612,7 @@ function Invoke-AntigravityInstall {
         $isFreshInstall = (Test-Path -LiteralPath $AsarPath) -and (-not (Test-Path -LiteralPath $DisabledAsarPath))
         if ($isFreshInstall -and (Test-Path -LiteralPath $UnpackedAppDir)) {
             Write-Host "[状态] 检测到客户端可能已更新，正在清理旧的解包缓存..."
-            Remove-Item -LiteralPath $UnpackedAppDir -Recurse -Force
+            Remove-DirectorySafe -DirPath $UnpackedAppDir
         }
 
         if (-not (Test-Path -LiteralPath $UnpackedAppDir)) {
@@ -587,13 +621,13 @@ function Invoke-AntigravityInstall {
                 throw "未找到 app.asar：$AsarPath"
             }
             Write-Host "[执行] 正在解包 app.asar 核心文件（纯 PowerShell 流式安全解析器）..."
-            $tempUnpacked = "$UnpackedAppDir.tmp-" + [guid]::NewGuid().ToString("N")
+            $tempUnpacked = "$UnpackedAppDir._" + [guid]::NewGuid().ToString("N").Substring(0, 8)
             try {
                 Expand-AsarArchive -ArchivePath $sourceAsar -DestDir $tempUnpacked
-                Move-Item -LiteralPath $tempUnpacked -Destination $UnpackedAppDir -Force
+                [System.IO.Directory]::Move((ConvertTo-LongPath $tempUnpacked), (ConvertTo-LongPath $UnpackedAppDir))
             } finally {
-                if (Test-Path -LiteralPath $tempUnpacked) {
-                    Remove-Item -LiteralPath $tempUnpacked -Recurse -Force -ErrorAction SilentlyContinue
+                if ([System.IO.Directory]::Exists((ConvertTo-LongPath $tempUnpacked))) {
+                    try { Remove-DirectorySafe -DirPath $tempUnpacked } catch {}
                 }
             }
             Write-Host "[完成] app.asar 解包完成。"
@@ -682,7 +716,7 @@ function Invoke-AntigravityUninstall {
             }
             Move-Item -LiteralPath $DisabledAsarPath -Destination $AsarPath -Force
             if (Test-Path -LiteralPath $UnpackedAppDir) {
-                Remove-Item -LiteralPath $UnpackedAppDir -Recurse -Force
+                Remove-DirectorySafe -DirPath $UnpackedAppDir
             }
             Write-Host "[完成] 已无损恢复 Antigravity 官方原版文件。"
             Start-AntigravityIfAllowed
@@ -691,7 +725,7 @@ function Invoke-AntigravityUninstall {
 
         if ($hasUnpacked) {
             Write-Host "[执行] 正在清理残留解包目录：$UnpackedAppDir"
-            Remove-Item -LiteralPath $UnpackedAppDir -Recurse -Force
+            Remove-DirectorySafe -DirPath $UnpackedAppDir
             Write-Host "[完成] 已清理汉化残留，当前为原版状态。"
         } elseif ($hasLsBackup) {
             Write-Host "[完成] 已恢复官方语言服务器原版文件。"

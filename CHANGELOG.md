@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.4 — 2026-12-24
+
+- **全面适配 `Antigravity v2.43.1.0` 全部新增与变更词条（主界面可译覆盖率 `91.40%` → `99.65%`、`21 / 21` 内置技能 `100%` 全覆盖）**：
+  - **主界面翻译引擎（[dom-translator.js](resources/antigravity/dom-translator.js)，补丁版本升至 `440`）**：静态精确词典由 `7,664` 条增至 **`7,903` 条**（净增 `239` 条，含全部 `139` 条复数模板单数展开、修正 `Notebook` → `笔记本`、补齐新增 `memory` 记忆内置技能完整描述）；动态锚定正则由 `1,371` 条增至 **`1,548` 条**（净增 `177` 条，按语义严格约束数字/时间/配额窗/工具名捕获组，杜绝误翻 `Gemini 2.5 Pro` 等模型名与普通英文短语）；将全部严格锚定 `noCascade` 规则统一前置到旧未锚定级联正则之前，彻底修复 `at 3:45 PM` 被抢跑错译为半英半中的历史隐患；全部新增译文 100% 统一用「你」与「AI 积分」。
+  - **蜂群边车翻译器（[swarm-translator.js](resources/antigravity/swarm-translator.js)，版本升至 `130`）**：补齐新版新增的导出文件名提示 `Exporting ${filename}…`（如 `Exporting swarm-graph.gif…` → `正在导出 swarm-graph.gif…`），保持与进度条 `Exporting 50%` 互不冲突。
+- **根治视窗端 `Antigravity v2.43.1` 超长路径安装失败隐患（[install_antigravity_windows.ps1](scripts/install_antigravity_windows.ps1)）**：
+  - `Antigravity v2.43.1` 在核心归档包内新增了长达 `146` 字符的深层文件（`chrome-devtools-mcp/.../emailVerificationRequestEmailVerificationWellKnownInvalidContentType.md`），在视窗 PowerShell 5.1 默认 `260` 字符路径上限（`MAX_PATH`）下容易在长用户名目录或临时解包目录触发 `Could not find a part of the path` 失败；
+  - 新增 `ConvertTo-LongPath`（`\\?\` 扩展路径转换）与 `Remove-DirectorySafe`（超长路径安全递归清理），并缩短临时解包目录名 `29` 字符，全链路突破 `260` 字符限制至 `32,767` 字符，完整覆盖解包、外部未打包文件拷贝、二次幂等重装与无损卸载。
+- **质量守卫自动化测试扩充至 87 项（含 `v2.43.1` 全站静动态/复数/技能/蜂群专项回归、视窗 `>280` 字符超长路径回归、3 项独立副本反向报红自证与真实 `v2.43.1.0` 双端沙箱端到端验真）**；最低兼容外壳版本保持 `0.13.0`（已装 `v0.13.0`～`v0.13.3` 外壳支持程序内一键原地在线热更新）。
+
 ## 0.13.3 — 2026-12-24
 
 - **彻底修复 `Claude Desktop 19.56994.1.0+` 不兼容阻塞（修复 [#1](https://github.com/yys9253462-gif/claude-ag-zh/issues/1)，视窗与苹果双端同步加固）**：

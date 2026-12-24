@@ -1,6 +1,6 @@
 // Antigravity Chinese Localization Engine - Swarm Board
 (() => {
-  const SWARM_ZH_VERSION = 120;
+  const SWARM_ZH_VERSION = 130;
   if (window.__antigravitySwarmZhVersion === SWARM_ZH_VERSION && window.__antigravitySwarmZhObserver) {
     return;
   }
@@ -348,6 +348,7 @@
     { re: /^Open @(.+)$/, rep: '打开 @$1' },
     { re: /^Open (.+)$/, rep: '打开 $1' },
     { re: /^Exporting (\d+)%$/, rep: '正在导出 $1%' },
+    { re: /^Exporting (.+?)(?:…|\.\.\.)$/, rep: '正在导出 $1…' },
     { re: /^Rendering (.+?)(?:…|\.\.\.)$/, rep: '正在渲染 $1…' },
     { re: /^Exported (.+?)\s+\((.+)\)$/, rep: '已导出 $1（$2）' },
     { re: /^GIF ready \((.+)\) — right-click image to save\.$/, rep: 'GIF 已就绪（$1）—— 右键图片即可保存。' },
