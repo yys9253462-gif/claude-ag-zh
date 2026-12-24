@@ -209,7 +209,7 @@ raise SystemExit("Expected SystemExit for path traversal!")
   }
 });
 
-test("macOS 0.13.2 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
+test("macOS 0.13.3 双端打包器产物包含完整双端资源、Unix 执行权限且两次构建哈希完全可复现", async () => {
   const tempDir = await mkdtemp(join(tmpdir(), "ag-macos-pkg-"));
   try {
     const pyScript = `
@@ -256,7 +256,7 @@ with zipfile.ZipFile(zip1) as zf:
     launch_bytes = zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Resources/launch.command")
     assert b"\\r" not in launch_bytes, "launch.command must use LF line endings"
     plist = plistlib.loads(zf.read(f"{prefix}/ClaudeDesktop-ZH-CN.app/Contents/Info.plist"))
-    assert plist["CFBundleShortVersionString"] == "0.13.2"
+    assert plist["CFBundleShortVersionString"] == "0.13.3"
 
 print(f"MACOS_PKG_OK sha={sha1} files={cnt1}")
 `;
@@ -726,6 +726,100 @@ print("MACOS_CLAUDE_V19_OK")
     const res = runPython(pyScript, [tempDir, REPO_ROOT]);
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /MACOS_CLAUDE_V19_OK/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("macOS Claude 19.56994+ 无根级 i18n/en-US.json、无 statsig 布局全流程修补与重打包结构校验", async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), "claude-macos-v1956-"));
+  try {
+    const pyScript = `
+import json, plistlib, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+repo = Path(sys.argv[2])
+sys.path.insert(0, str(repo / "scripts"))
+import patch_claude_zh_cn as core
+
+app = root / "Claude.app"
+res_dir = app / "Contents/Resources"
+res_dir.mkdir(parents=True)
+
+# 构造 19.56994+ 布局的 ion-dist.asar：无根级 i18n/en-US.json，无 i18n/statsig/
+src_dir = root / "ion_src"
+(src_dir / "assets/v1").mkdir(parents=True)
+(src_dir / "i18n/dynamic").mkdir(parents=True)
+(src_dir / "i18n/frame-shell").mkdir(parents=True)
+(src_dir / "assets/v1/index-CyRUiuD2.js").write_text(
+    'const L=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];',
+    encoding="utf-8",
+)
+(src_dir / "index.html").write_text(
+    '<meta name="i18n-catalogs" data-i18n-catalogs="de-DE:aaaaaaaaaaaa.bbbbbbbbbbbb">'
+    '<script>var e=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];</script>',
+    encoding="utf-8",
+)
+(src_dir / "frame-shell.html").write_text(
+    '<meta name="frame-shell-i18n" data-shipped="en-US,de-DE,fr-FR,ko-KR,ja-JP,es-419,es-ES,it-IT,hi-IN,pt-BR,id-ID" data-catalogs="de-DE:af1fb8d0">',
+    encoding="utf-8",
+)
+(src_dir / "i18n/de-DE.json").write_text(json.dumps({"+0zv6gS/c6": "Bild"}), encoding="utf-8")
+(src_dir / "i18n/dynamic/en-US.json").write_text(
+    json.dumps({"5nUga8tagy": "Big coding tasks. Claude plans and runs the workflow."}),
+    encoding="utf-8",
+)
+(src_dir / "i18n/frame-shell/de-DE.json").write_text(
+    json.dumps({"ESGGdCzpFr": "Deutscher Text", "unknownDeOnly": "Nicht leaken"}),
+    encoding="utf-8",
+)
+ion_asar = res_dir / "ion-dist.asar"
+core.build_asar(src_dir, ion_asar)
+ion_hash = core.asar_header_hash(core.read_asar_header(ion_asar.read_bytes(), ion_asar)[1])
+integrity_dict = {"Resources/ion-dist.asar": {"algorithm": "SHA256", "hash": ion_hash}}
+(app / "Contents/Info.plist").write_bytes(plistlib.dumps({"ElectronAsarIntegrity": integrity_dict}, fmt=plistlib.FMT_BINARY))
+
+# 全流程：解包 -> 白名单 -> 词库直接写入 -> statsig安全跳过 -> dynamic -> frame-shell -> index.html -> 重打包校验
+target = core.prepare_frontend_target(app)
+core.patch_language_whitelist(app, "zh-CN")
+translated, fallback, extra = core.merge_frontend_locale(app, "zh-CN")
+assert translated > 50000 and fallback == 0 and extra == 0
+core.install_statsig_locale(app, "zh-CN")
+core.install_dynamic_locale(app, "zh-CN")
+assert core.install_frame_shell_locale(app, "zh-CN") is True
+core.patch_index_html_i18n(app, "zh-CN")
+core.finalize_frontend_target(app, target)
+
+# 复查最终重打包的 ion-dist.asar
+zh_raw = core.read_frontend_entry(app, "i18n/zh-CN.json")
+assert zh_raw is not None and len(json.loads(zh_raw.decode("utf-8"))) > 50000
+assert core.read_frontend_entry(app, "i18n/en-US.json") is None
+assert core.read_frontend_entry(app, "i18n/dynamic/zh-CN.json") is not None
+fs_zh = json.loads(core.read_frontend_entry(app, "i18n/frame-shell/zh-CN.json").decode("utf-8"))
+assert fs_zh["ESGGdCzpFr"] == "包含之后受邀的访客。" and "unknownDeOnly" not in fs_zh
+
+# 负向校验：既无官方 i18n 也无 en-US.json 的伪归档必须被 finalize_frontend_target 明确拒绝
+bad_app = root / "Bad.app"
+(bad_app / "Contents/Resources").mkdir(parents=True)
+bad_work = bad_app / "Contents/Resources/ion-dist"
+(bad_work / "assets/v1").mkdir(parents=True)
+(bad_work / "i18n").mkdir(parents=True)
+(bad_work / "assets/v1/index-abc.js").write_text("console.log(1);", encoding="utf-8")
+(bad_work / "i18n/zh-CN.json").write_text('{"a":"甲"}', encoding="utf-8")
+blocked = False
+try:
+    core.finalize_frontend_target(bad_app, {"mode": "asar", "work": bad_work, "asar": bad_app / "Contents/Resources/ion-dist.asar", "unpacked": set()})
+except SystemExit as exc:
+    assert "缺少前端 i18n" in str(exc), f"unexpected msg: {exc}"
+    blocked = True
+assert blocked, "仅有自建 zh-CN.json 的归档应被结构校验拒绝"
+
+print("MACOS_V1956_LAYOUT_OK")
+`;
+    const res = runPython(pyScript, [tempDir, REPO_ROOT]);
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /MACOS_V1956_LAYOUT_OK/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

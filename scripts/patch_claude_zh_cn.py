@@ -1051,6 +1051,18 @@ def prepare_frontend_target(app: Path) -> dict[str, Any]:
     raise SystemExit(f"未找到前端资源: {directory} 或 {asar}")
 
 
+FRONTEND_OFFICIAL_LOCALE_RE = re.compile(
+    r"^i18n/(?:dynamic/)?(?!zh-)[a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\.json$"
+)
+
+
+def is_frontend_i18n_marker_path(path: str) -> bool:
+    """判定归档内是否存在合法的前端国际化词库标记（兼容旧版 en-US.json 与 19.56+ 无根级 en-US.json 布局）。"""
+    return path in ("i18n/en-US.json", "i18n/dynamic/en-US.json") or bool(
+        FRONTEND_OFFICIAL_LOCALE_RE.match(path)
+    )
+
+
 def finalize_frontend_target(app: Path, target: dict[str, Any]) -> None:
     if target.get("mode") != "asar":
         return
@@ -1066,10 +1078,15 @@ def finalize_frontend_target(app: Path, target: dict[str, Any]) -> None:
         data = temporary.read_bytes()
         _header_size, _header_string, header = read_asar_header(data, temporary)
         paths = {relative for relative, _entry in walk_asar_entries(header)}
-        has_i18n = "i18n/en-US.json" in paths
+        has_i18n = any(is_frontend_i18n_marker_path(path) for path in paths)
         has_bundle = any(re.search(r"(^|/)assets/(?:[^/]+/)?index-[^/]+\.js$", path) for path in paths)
         if not (has_i18n and has_bundle):
-            raise SystemExit("重新打包后的 ion-dist.asar 未通过结构校验。")
+            missing = []
+            if not has_i18n:
+                missing.append("缺少前端 i18n 词库条目（i18n/en-US.json、i18n/dynamic/en-US.json 或官方语言包）")
+            if not has_bundle:
+                missing.append("缺少前端主脚本（assets/.../index-*.js）")
+            raise SystemExit(f"重新打包后的 ion-dist.asar 未通过结构校验（共 {len(paths)} 个条目）：{'；'.join(missing)}。")
         os.replace(temporary, asar)
     finally:
         temporary.unlink(missing_ok=True)
@@ -1254,14 +1271,38 @@ def update_electron_asar_integrity(app: Path, key: str, asar_path: Path) -> bool
 
 def merge_frontend_locale(app: Path, lang_code: str) -> tuple[int, int, int]:
     config = get_language_config(lang_code)
-    source = app / FRONTEND_I18N_REL / "en-US.json"
-    target = app / FRONTEND_I18N_REL / f"{lang_code}.json"
-    require_file(source)
+    i18n_dir = app / FRONTEND_I18N_REL
+    source = i18n_dir / "en-US.json"
+    target = i18n_dir / f"{lang_code}.json"
     require_file(config["frontend_translation"])
 
-    en = load_json(source)
     zh_pack = load_json(config["frontend_translation"])
-    if not isinstance(en, dict) or not isinstance(zh_pack, dict):
+    if not isinstance(zh_pack, dict):
+        raise SystemExit("Unsupported frontend i18n JSON shape.")
+
+    if not source.exists():
+        # Claude 19.56+ 已移除根级 i18n/en-US.json（英文改由前端源码内联 defaultMessage 兜底），
+        # 确认 i18n 目录含 dynamic/en-US.json 或官方语言包后直接写入完整中文词库，严禁回退非英语原文。
+        has_official_marker = (i18n_dir / "dynamic" / "en-US.json").is_file() or (
+            i18n_dir.is_dir()
+            and any(
+                is_frontend_i18n_marker_path(f"i18n/{p.name}")
+                for p in i18n_dir.iterdir()
+                if p.is_file()
+            )
+        )
+        if not has_official_marker:
+            require_file(source)
+        i18n_dir.mkdir(parents=True, exist_ok=True)
+        save_json(target, zh_pack)
+        print(
+            f"Installed frontend {lang_code} directly: {len(zh_pack)} keys "
+            "(19.56+ layout without root i18n/en-US.json)"
+        )
+        return len(zh_pack), 0, 0
+
+    en = load_json(source)
+    if not isinstance(en, dict):
         raise SystemExit("Unsupported frontend i18n JSON shape.")
 
     merged: dict[str, Any] = {}

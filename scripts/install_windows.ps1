@@ -1580,6 +1580,7 @@ namespace ClaudeZh
         public int StandaloneHtmlTitlesPatched;
         public int MergedLocaleEntries;
         public bool SkippedEnUsMerge;
+        public bool EnUsAbsentInArchive;
         public string MergeWarning;
         public bool DynamicInstalled;
         public bool FrameShellInstalled;
@@ -1661,6 +1662,7 @@ namespace ClaudeZh
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         private static readonly Regex IndexJsRegex = new Regex("(^|/)assets/(?:[^/]+/)?index-[^/]+\\.js$", RegexOptions.Compiled);
         private static readonly Regex SimpleIndexJsNameRegex = new Regex("^index-[^/]+\\.js$", RegexOptions.Compiled);
+        private static readonly Regex FrontendOfficialLocaleJsonRegex = new Regex("^i18n/(?:dynamic/)?(?!zh-)[a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\\.json$", RegexOptions.Compiled);
         private const string DisplayNamePatchIife = ";(()=>{const e=Intl.DisplayNames&&Intl.DisplayNames.prototype;if(!e||e.__claudeZhLabelPatch)return;const n=e.of;e.of=function(e){const t=String(e);return t===\"zh-CN\"?\"简体中文\":t===\"zh-HK\"?\"繁體中文（香港）\":t===\"zh-TW\"?\"繁體中文（台灣）\":n.call(this,e)},Object.defineProperty(e,\"__claudeZhLabelPatch\",{value:!0})})();";
 
         private static string ToHex(byte[] hash)
@@ -1787,34 +1789,74 @@ namespace ClaudeZh
             }
         }
 
-        public static bool TestAsarFrontendArchive(string asarPath)
+        internal static bool IsFrontendI18nMarkerPath(string path)
         {
-            if (!File.Exists(asarPath)) return false;
+            if (string.IsNullOrEmpty(path)) return false;
+            return string.Equals(path, "i18n/en-US.json", StringComparison.Ordinal) ||
+                   string.Equals(path, "i18n/dynamic/en-US.json", StringComparison.Ordinal) ||
+                   FrontendOfficialLocaleJsonRegex.IsMatch(path);
+        }
+
+        public static bool DiagnoseAsarFrontendArchive(string asarPath, out string failureReason)
+        {
+            failureReason = "";
+            if (!File.Exists(asarPath))
+            {
+                failureReason = "归档文件不存在: " + asarPath;
+                return false;
+            }
             try
             {
+                long rawLen = new FileInfo(asarPath).Length;
+                if (rawLen <= 16)
+                {
+                    failureReason = "ion-dist.asar 文件过小或已被截断（实测 " + rawLen + " 字节）";
+                    return false;
+                }
                 byte[] headerBytes;
                 long dataStart;
                 long fileLength;
                 ReadRawHeader(asarPath, out headerBytes, out dataStart, out fileLength);
                 JsonObject root = FastJson.Parse(Encoding.UTF8.GetString(headerBytes)) as JsonObject;
-                if (root == null) return false;
+                if (root == null)
+                {
+                    failureReason = "ion-dist.asar 头部 JSON 根节点无效";
+                    return false;
+                }
                 List<string> paths = new List<string>(8192);
                 ValidateAndWalkPaths(root, "", paths);
                 bool hasI18n = false;
                 bool hasBundle = false;
+                List<string> i18nSamples = new List<string>(6);
                 for (int i = 0; i < paths.Count; i++)
                 {
                     string p = paths[i];
-                    if (!hasI18n && p == "i18n/en-US.json") hasI18n = true;
+                    if (i18nSamples.Count < 6 && p.StartsWith("i18n/", StringComparison.Ordinal))
+                    {
+                        i18nSamples.Add(p);
+                    }
+                    if (!hasI18n && IsFrontendI18nMarkerPath(p)) hasI18n = true;
                     if (!hasBundle && IndexJsRegex.IsMatch(p)) hasBundle = true;
                     if (hasI18n && hasBundle) return true;
                 }
+                List<string> missing = new List<string>(2);
+                if (!hasI18n) missing.Add("缺少前端 i18n 词库条目（需含 i18n/en-US.json、i18n/dynamic/en-US.json 或官方语言包）");
+                if (!hasBundle) missing.Add("缺少前端主脚本（assets/.../index-*.js）");
+                string sampleText = i18nSamples.Count > 0 ? string.Join(", ", i18nSamples.ToArray()) : "无";
+                failureReason = string.Join("；", missing.ToArray()) + "（共扫描 " + paths.Count + " 个条目，i18n 样本: " + sampleText + "）";
                 return false;
             }
-            catch
+            catch (Exception ex)
             {
+                failureReason = "ASAR 头部解析或路径校验失败: " + ex.Message;
                 return false;
             }
+        }
+
+        public static bool TestAsarFrontendArchive(string asarPath)
+        {
+            string ignored;
+            return DiagnoseAsarFrontendArchive(asarPath, out ignored);
         }
 
         private static JsonObject FindNode(JsonObject root, string entryPath)
@@ -3570,6 +3612,13 @@ namespace ClaudeZh
                         result.MergeWarning = ex.Message;
                     }
                 }
+                else if (isV19Native)
+                {
+                    // Claude 19.56+ 已移除根级 i18n/en-US.json（英文改由前端源码内联 defaultMessage 兜底），
+                    // 原生直启模式下无需覆写 en-US.json。
+                    result.EnUsAbsentInArchive = true;
+                    result.SkippedEnUsMerge = true;
+                }
 
                 // 框架壳层（Frame Shell）独立国际化切片：仅当包内存在 frame-shell.html 与 i18n/frame-shell 时触发
                 JsonObject fsHtmlNode = FindNode(root, "frame-shell.html");
@@ -3795,9 +3844,10 @@ namespace ClaudeZh
                     }
                 }
 
-                if (!TestAsarFrontendArchive(tempPath))
+                string repackReason;
+                if (!DiagnoseAsarFrontendArchive(tempPath, out repackReason))
                 {
-                    throw new InvalidOperationException("重新打包后的 ion-dist.asar 未通过结构校验。");
+                    throw new InvalidOperationException("重新打包后的 ion-dist.asar 未通过结构校验: " + repackReason);
                 }
                 if (File.Exists(asarPath)) File.Delete(asarPath);
                 File.Move(tempPath, asarPath);
@@ -5632,7 +5682,8 @@ function Get-ClaudeResourcesPath {
             continue
         }
         if (-not (Test-FrontendBundleAvailable $candidateResources)) {
-            $rejectedHints += "  跳过 ${candidatePath}（前端 JS bundle 缺失，版本 $(Get-ClaudeExeProductVersion $candidatePath)，疑似残留旧版本目录）"
+            $probeDetail = if ($script:LastFrontendProbeReason) { "：$($script:LastFrontendProbeReason)" } else { "" }
+            $rejectedHints += "  跳过 ${candidatePath}（前端资源不可用${probeDetail}，版本 $(Get-ClaudeExeProductVersion $candidatePath)，疑似残留旧版本目录）"
             continue
         }
 
@@ -5674,11 +5725,12 @@ function Get-ClaudeResourcesPath {
         throw "未找到 Claude resources 目录: $(Join-Path $claudePath 'app\resources')"
     }
     if (-not (Test-FrontendBundleAvailable $resourcesPath)) {
+        $probeDetail = if ($script:LastFrontendProbeReason) { " 详细诊断：$($script:LastFrontendProbeReason)。" } else { "" }
         $pendingCheck = Get-ClaudePendingMsixUpdate
         if ($pendingCheck.HasPendingUpdate) {
-            throw "未找到可用的前端资源: $resourcesPath\ion-dist.asar。原因：系统正卡在挂起更新态（$($pendingCheck.ActiveVersion) -> $($pendingCheck.PendingVersion)），请先彻底关闭 Claude 及后台服务或重启电脑让新版完成切换后再汉化。"
+            throw "未找到可用的前端资源: $resourcesPath\ion-dist.asar。原因：系统正卡在挂起更新态（$($pendingCheck.ActiveVersion) -> $($pendingCheck.PendingVersion)），请先彻底关闭 Claude 及后台服务或重启电脑让新版完成切换后再汉化。$probeDetail"
         }
-        throw "未找到可用的前端资源: $resourcesPath\ion-dist 或 $resourcesPath\ion-dist.asar。Claude 前端目录结构可能已变化，请带上安装日志反馈。"
+        throw "未找到可用的前端资源: $resourcesPath\ion-dist 或 $resourcesPath\ion-dist.asar。$probeDetail Claude 前端目录结构可能已变化，请带上安装日志反馈。"
     }
 
     Write-Host "  Claude 版本: $(Get-ClaudeExeProductVersion $claudePath)" -ForegroundColor DarkGray
@@ -6643,15 +6695,23 @@ function Get-AsarEntryPaths {
 function Test-AsarFrontendArchive {
     param([string]$AsarPath)
 
+    $script:LastFrontendProbeReason = ""
     if (-not (Test-Path -LiteralPath $AsarPath -PathType Leaf)) {
+        $script:LastFrontendProbeReason = "归档文件不存在: $AsarPath"
         return $false
     }
 
     try {
         [void](Initialize-ClaudeZhFastEngine)
-        return [ClaudeZh.ZeroDiskAsarEngine]::TestAsarFrontendArchive($AsarPath)
+        $diagReason = ""
+        $ok = [ClaudeZh.ZeroDiskAsarEngine]::DiagnoseAsarFrontendArchive($AsarPath, [ref]$diagReason)
+        if (-not $ok) {
+            $script:LastFrontendProbeReason = $diagReason
+        }
+        return $ok
     }
     catch {
+        $script:LastFrontendProbeReason = "前端归档校验引擎异常: $($_.Exception.Message)"
         return $false
     }
 }
@@ -6659,13 +6719,19 @@ function Test-AsarFrontendArchive {
 function Test-FrontendBundleAvailable {
     param([string]$ResourcesPath)
 
+    $script:LastFrontendProbeReason = ""
     $mode = Get-FrontendBundleMode $ResourcesPath
     if ($mode -eq "Asar") {
         return Test-AsarFrontendArchive (Join-Path $ResourcesPath "ion-dist.asar")
     }
     if ($mode -eq "Directory") {
-        return $null -ne (Resolve-FrontendAssetsDir $ResourcesPath)
+        $okDir = ($null -ne (Resolve-FrontendAssetsDir $ResourcesPath))
+        if (-not $okDir) {
+            $script:LastFrontendProbeReason = "目录模式 ion-dist 下未找到前端脚本目录（assets）"
+        }
+        return $okDir
     }
+    $script:LastFrontendProbeReason = "目录内既无 ion-dist.asar 也无 ion-dist 文件夹"
     return $false
 }
 
@@ -7228,6 +7294,8 @@ function Invoke-ZeroDiskFrontendPatch {
     }
     if ($res.MergeWarning) {
         Write-Host "  [提示] 词库不是有效 JSON，跳过中英合并: $($res.MergeWarning)" -ForegroundColor DarkYellow
+    } elseif ($res.EnUsAbsentInArchive) {
+        Write-Host "  19.56+ 原生直启模式：原包已移除根级 i18n/en-US.json（英文内联兜底，无需覆写）" -ForegroundColor Green
     } elseif ($res.SkippedEnUsMerge) {
         Write-Host "  19.x 原生直启模式：保留 i18n/en-US.json 原始英文（支持设置页自由切回英文）" -ForegroundColor Green
     } elseif ($res.MergedLocaleEntries -gt 0) {
@@ -7256,7 +7324,8 @@ function Complete-FrontendPatchTarget {
     New-AsarArchive $Target.WorkspacePath $temporaryAsar
     try {
         if (-not (Test-AsarFrontendArchive $temporaryAsar)) {
-            throw "重新打包后的 ion-dist.asar 未通过结构校验。"
+            $detail = if ($script:LastFrontendProbeReason) { ": $($script:LastFrontendProbeReason)" } else { "" }
+            throw "重新打包后的 ion-dist.asar 未通过结构校验${detail}。"
         }
         Move-Item -LiteralPath $temporaryAsar -Destination $Target.AsarPath -Force
         Write-Host "  ion-dist.asar 已更新" -ForegroundColor Green

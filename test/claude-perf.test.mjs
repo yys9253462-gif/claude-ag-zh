@@ -1529,3 +1529,165 @@ test("视窗真实用户目录发现（Claude-3p/Claude-Data/跳过已迁出墓�
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test("适配 Claude 19.56994+ 新布局（无根级 i18n/en-US.json、无 i18n/statsig/）：门禁通过、完整修补并输出具体诊断原因", { skip: process.platform !== "win32" }, async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "claude-v1956-"));
+  try {
+    const resDir = join(tempRoot, "resources");
+    await mkdir(resDir, { recursive: true });
+
+    const packAsarFromEntries = (entries) => {
+      const header = { files: {} };
+      const chunks = [];
+      let off = 0;
+      for (const [rel, buf] of entries) {
+        const parts = rel.split("/");
+        let node = header;
+        for (const p of parts.slice(0, -1)) {
+          node.files[p] = node.files[p] || { files: {} };
+          node = node.files[p];
+        }
+        node.files[parts[parts.length - 1]] = { size: buf.length, offset: String(off), integrity: computeIntegrity(buf) };
+        chunks.push(buf);
+        off += buf.length;
+      }
+      return buildAsar(header, chunks).buffer;
+    };
+
+    const indexJsBuf = Buffer.from(
+      'const SUPPORTED=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];\nconsole.log(SUPPORTED);\n',
+      "utf8"
+    );
+    const indexHtmlBuf = Buffer.from(
+      '<!doctype html><html><head>' +
+      '<meta name="i18n-catalogs" data-i18n-catalogs="de-DE:23d31257441a.b095b42c78b2">' +
+      '<script>var e=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];' +
+      'var h=["en-US","de-DE","fr-FR","ko-KR","ja-JP","es-419","es-ES","it-IT","hi-IN","pt-BR","id-ID"];</script>' +
+      '</head><body></body></html>',
+      "utf8"
+    );
+    const fsHtmlBuf = Buffer.from(
+      '<!doctype html><html><head><meta name="frame-shell-i18n" data-shipped="en-US,de-DE,fr-FR,ko-KR,ja-JP,es-419,es-ES,it-IT,hi-IN,pt-BR,id-ID" data-catalogs="de-DE:af1fb8d0"></head><body></body></html>',
+      "utf8"
+    );
+    const dynEnBuf = Buffer.from(JSON.stringify({
+      "5nUga8tagy": "Big coding tasks. Claude plans and runs the workflow.",
+      "V79eYmgxZF": "Higher effort means more thorough responses.",
+    }), "utf8");
+    const deLocaleBuf = Buffer.from(JSON.stringify({ "+0zv6gS/c6": "Bild" }), "utf8");
+    const deFsBuf = Buffer.from(JSON.stringify({
+      "+0zv6gS/c6": "Bild",
+      "ESGGdCzpFr": "Deutscher Gast-Hinweis",
+      "onlyInGermanUnknownKey": "Nicht leaken",
+    }), "utf8");
+
+    // 1. 标准 19.56994+ 归档：无根级 i18n/en-US.json、无 i18n/statsig/
+    const ionPath = join(resDir, "ion-dist.asar");
+    await writeFile(
+      ionPath,
+      packAsarFromEntries([
+        ["assets/v1/index-CyRUiuD2.js", indexJsBuf],
+        ["index.html", indexHtmlBuf],
+        ["frame-shell.html", fsHtmlBuf],
+        ["i18n/de-DE.json", deLocaleBuf],
+        ["i18n/dynamic/en-US.json", dynEnBuf],
+        ["i18n/frame-shell/de-DE.json", deFsBuf],
+      ])
+    );
+
+    // 2. 各种非法/残缺归档样本，用于验证 DiagnoseAsarFrontendArchive 不吞错且返回具体诊断
+    const zeroPath = join(tempRoot, "zero.asar");
+    const noBundlePath = join(tempRoot, "no-bundle.asar");
+    const noI18nPath = join(tempRoot, "no-i18n.asar");
+    const zhOnlyPath = join(tempRoot, "zh-only.asar");
+    await writeFile(zeroPath, Buffer.alloc(0));
+    await writeFile(noBundlePath, packAsarFromEntries([["i18n/dynamic/en-US.json", dynEnBuf]]));
+    await writeFile(noI18nPath, packAsarFromEntries([["assets/v1/index-CyRUiuD2.js", indexJsBuf]]));
+    await writeFile(
+      zhOnlyPath,
+      packAsarFromEntries([
+        ["assets/v1/index-CyRUiuD2.js", indexJsBuf],
+        ["i18n/zh-CN.json", Buffer.from('{"a":"甲"}', "utf8")],
+      ])
+    );
+
+    const psCode = `
+      ${psLoadHelperSnippet([
+        "Initialize-ClaudeZhFastEngine",
+        "Write-InstallElapsed",
+        "Format-ByteSize",
+        "Require-File",
+        "Get-BackupRoot",
+        "New-BackupSet",
+        "Get-RelativeResourcePath",
+        "Backup-ModifiedFile",
+        "Get-LanguageResources",
+        "Get-FrontendBundleMode",
+        "Test-AsarFrontendArchive",
+        "Test-FrontendBundleAvailable",
+        "Get-SlashCommandGlossConfig",
+        "Remove-GeneratedFrontendWorkspace",
+        "Initialize-FrontendPatchTarget",
+        "Invoke-ZeroDiskFrontendPatch",
+        "Read-AsarHeader",
+        "Read-AsarHeaderFromFile",
+        "Get-AsarEntryNode",
+        "Read-AsarEntryBytes",
+        "Align-4",
+        "Get-UInt32LE",
+        "Get-Int32LE",
+      ])}
+      [void](Initialize-ClaudeZhFastEngine)
+
+      $resDir = '${resDir.replaceAll("'", "''")}'
+      $ionPath = '${ionPath.replaceAll("'", "''")}'
+
+      # A. 校验 19.56994+ 布局通过门禁，且各类异常归档返回具体诊断而非吞错
+      if (-not (Test-FrontendBundleAvailable $resDir)) {
+        throw "19.56994+ 布局应通过前端门禁，实测被拒: $($script:LastFrontendProbeReason)"
+      }
+
+      if (Test-AsarFrontendArchive '${zeroPath.replaceAll("'", "''")}') { throw '0 字节截断归档必须被拒绝' }
+      if ($script:LastFrontendProbeReason -notmatch '截断|0 字节') { throw "0 字节诊断信息不明确: $($script:LastFrontendProbeReason)" }
+
+      if (Test-AsarFrontendArchive '${noBundlePath.replaceAll("'", "''")}') { throw '缺少 index-*.js 的归档必须被拒绝' }
+      if ($script:LastFrontendProbeReason -notmatch 'index-\\*\\.js') { throw "缺少主脚本诊断信息不明确: $($script:LastFrontendProbeReason)" }
+
+      if (Test-AsarFrontendArchive '${noI18nPath.replaceAll("'", "''")}') { throw '缺少 i18n 的归档必须被拒绝' }
+      if ($script:LastFrontendProbeReason -notmatch 'i18n') { throw "缺少 i18n 诊断信息不明确: $($script:LastFrontendProbeReason)" }
+
+      if (Test-AsarFrontendArchive '${zhOnlyPath.replaceAll("'", "''")}') { throw '仅有自建 zh-CN.json 的归档不得误判为官方前端包' }
+
+      # B. 端到端零落盘修补 19.56994+ 归档（创建缺失的 i18n/statsig/ 目录、写入 zh-CN/dynamic/frame-shell、跳过不存在的 en-US.json）
+      $packCn = Get-LanguageResources 'zh-CN'
+      $target = Initialize-FrontendPatchTarget $resDir
+      Invoke-ZeroDiskFrontendPatch $target $packCn 'zh-CN'
+
+      if (-not (Test-AsarFrontendArchive $ionPath)) {
+        throw "修补重打包后的 19.56994+ 归档未通过复检: $($script:LastFrontendProbeReason)"
+      }
+      $parsed = Read-AsarHeaderFromFile $ionPath
+      $h = $parsed['Header']
+      if ($null -ne (Get-AsarEntryNode $h 'i18n/en-US.json')) { throw '19.56994+ 不应无故捏造根级 i18n/en-US.json' }
+      if ($null -eq (Get-AsarEntryNode $h 'i18n/zh-CN.json')) { throw '缺少写入的 i18n/zh-CN.json' }
+      if ($null -eq (Get-AsarEntryNode $h 'i18n/statsig/zh-CN.json')) { throw 'EnsureDirectoryNode 未创建缺失的 i18n/statsig/zh-CN.json' }
+      if ($null -eq (Get-AsarEntryNode $h 'i18n/dynamic/zh-CN.json')) { throw '缺少写入的 i18n/dynamic/zh-CN.json' }
+      if ($null -eq (Get-AsarEntryNode $h 'i18n/frame-shell/zh-CN.json')) { throw '缺少写入的 i18n/frame-shell/zh-CN.json' }
+
+      $fsSlice = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes $ionPath $parsed 'i18n/frame-shell/zh-CN.json')) | ConvertFrom-Json
+      if ($fsSlice.ESGGdCzpFr -ne '包含之后受邀的访客。') { throw 'frame-shell 切片中文条目缺失' }
+      if ($null -ne $fsSlice.PSObject.Properties['onlyInGermanUnknownKey']) { throw '无 en-US.json 底表时严禁泄漏德语原文到中文切片！' }
+
+      $idxHtmlAfter = [Text.Encoding]::UTF8.GetString((Read-AsarEntryBytes $ionPath $parsed 'index.html'))
+      if (-not $idxHtmlAfter.Contains('zh-CN:')) { throw "index.html 未写入 zh-CN 哈希索引: $idxHtmlAfter" }
+
+      Write-Output 'WIN_V1956_LAYOUT_OK=1'
+    `;
+
+    const res = runPsScript(psCode);
+    assert.equal(res.status, 0, `19.56994+ 视窗新布局回归测试失败:\n${res.stdout}\n${res.stderr}`);
+    assert.match(res.stdout, /WIN_V1956_LAYOUT_OK=1/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
