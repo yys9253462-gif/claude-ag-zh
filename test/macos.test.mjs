@@ -285,7 +285,8 @@ test("macOS 原生 DMG 构建脚本、真机验签脚本与云端工作流契约
   assert.match(buildSh, /hdiutil attach/);
   assert.match(buildSh, /codesign --verify --deep --strict/);
   assert.match(verifyPy, /REAL_MACOS_CODESIGN_AND_RESTORE_OK/);
-  assert.match(wf, /runs-on:\s*macos-latest/);
+  assert.match(wf, /runs-on:\s*\$\{\{\s*inputs\.runner\s*\|\|\s*'macos-15-intel'\s*\}\}/);
+  assert.match(wf, /macos-15-intel/);
   assert.match(wf, /bash macos\/build_dmg\.sh/);
   assert.match(wf, /gh release upload/);
   assert.match(launchSh, /"\$PYTHON" -I -B -u /);
